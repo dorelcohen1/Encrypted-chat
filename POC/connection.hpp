@@ -1,6 +1,7 @@
 #include "encryption.hpp"
 #include "p2p.hpp"
 #include "hard_numbers.hpp"
+#include "logger.hpp"
 
 class Connection
 {
@@ -111,7 +112,7 @@ void Connection::handle_handshake(bool is_host)
         // 3. Add the Header and send
         std::string handshake_msg = "KEY:" + hexKey.str();
         m_net->send_data(handshake_msg);
-        std::cout << "[Handshake] Key sent to friend." << std::endl;
+        Logger::get().log(LogLevel::CRYPTO, "Handshake: Key sent to friend.");
     }
     else
     {
@@ -133,7 +134,7 @@ void Connection::handle_handshake(bool is_host)
 
             // 4. Update our Encryption object with the friend's key
             m_crypto = std::make_unique<Encryption>(sharedKey);
-            std::cout << "[Handshake] Key received and synchronized!" << std::endl;
+            Logger::get().log(LogLevel::CRYPTO, "Handshake: Key received and synchronized!");
         }
     }
 }
@@ -150,22 +151,22 @@ bool Connection::send_secure_msg(const std::string& plaintext)
 	// just to verify that the encryption isnt failing we cheak:
 	if (ciphertext.empty())
 	{
-		std::cerr << "[Error] Encryption failed, ciphertext is empty!" << std::endl;
+		Logger::get().log(LogLevel::ERR, "Encryption failed, ciphertext is empty!");
 		return false; // exit early since this is a critical failure do not send the message
 	}
 	else if (ciphertext.length() < plaintext.length())
 	{
-		std::cerr << "[Warning] Ciphertext is shorter than plaintext, possible data loss!" << std::endl;
+		Logger::get().log(LogLevel::WARN, "Ciphertext is shorter than plaintext, possible data loss!");
         return false; // exit early since this is a critical failure do not send the message
 	}
 	else if (ciphertext.length() > plaintext.length() * 2)
 	{
-		std::cerr << "[Warning] Ciphertext is unexpectedly long, check encryption logic!" << std::endl;
+		Logger::get().log(LogLevel::WARN, "Ciphertext is unexpectedly long, check encryption logic!");
         return false; // exit early since this is a critical failure do not send the message
 	}
     else if (plaintext == ciphertext)
     {
-        std::cerr << "[Warning] Encrypted message is identical to plaintext!" << std::endl;
+        Logger::get().log(LogLevel::WARN, "Encrypted message is identical to plaintext!");
 		return false; // exit early since this is a critical failure do not send the message
     }
 

@@ -2,6 +2,7 @@
 #include "include/asio.hpp"
 #include <iostream>
 #include "hard_numbers.hpp"
+#include "logger.hpp"
 
 class network
 {
@@ -71,13 +72,13 @@ bool network::send_data(const std::string& msg)
         }
         else
         {
-            std::cerr << "[Send Error]: No active connection found!" << std::endl;
+            Logger::get().log(LogLevel::ERR, "Send failed: no active connection found.");
             return false;
         }
     }
     catch (std::exception& e)
     {
-        std::cerr << "[Send Error]: " << e.what() << std::endl;
+        Logger::get().log(LogLevel::ERR, std::string("Send error: ") + e.what());
         return false;
     }
     return true;
@@ -108,7 +109,7 @@ std::string network::receive_data()
         {
             session_socket_->close();
         }
-		std::cerr << "[Receive Error]: " << e.what() << std::endl;
+		Logger::get().log(LogLevel::ERR, "Receive failed: " + std::string(e.what()));
     }
     return "";
 }
@@ -125,18 +126,18 @@ bool network::accept_connection()
         // 2. Initialize the session socket inside the smart pointer
         session_socket_ = std::make_unique<asio::ip::tcp::socket>(io_ctx_);
 
-        std::cout << "[Network] Waiting for a friend on port " << port << "..." << std::endl;
+        Logger::get().log(LogLevel::INFO, "Waiting for a friend on port " + std::to_string(port) + "...");
 
         // 3. Block until a peer connects into our session socket
         acceptor_->accept(*session_socket_);
 
-        std::cout << "[Network] Friend connected from: " << session_socket_->remote_endpoint().address().to_string() << std::endl;
+        Logger::get().log(LogLevel::INFO, "Friend connected from: " + session_socket_->remote_endpoint().address().to_string());
 
         return true;
     }
     catch (std::exception& e)
     {
-        std::cerr << "[Accept Error]: " << e.what() << std::endl;
+        Logger::get().log(LogLevel::ERR, "Accept failed: " + std::string(e.what()));
         return false;
     }
 }
@@ -152,12 +153,12 @@ bool network::connect_to_peer()
         asio::ip::tcp::endpoint peer_addr(asio::ip::make_address(ip_address), port);
         session_socket_->connect(peer_addr);
 
-        std::cout << "[Network] Successfully connected to " << ip_address << ":" << port << std::endl;
+        Logger::get().log(LogLevel::INFO, "Successfully connected to " + ip_address + ":" + std::to_string(port));
 		return true;
     }
     catch (std::exception& e)
     {
-        std::cerr << "[Connect Error]: " << e.what() << std::endl;
+        Logger::get().log(LogLevel::ERR, "Connect failed: " + std::string(e.what()));
 		return false;
     }
 
@@ -188,7 +189,7 @@ bool network::disconnect()
     }
     catch (std::exception& e)
     {
-        std::cerr << "[Disconnect Error]: " << e.what() << std::endl;
+        Logger::get().log(LogLevel::ERR, "Disconnect failed: " + std::string(e.what()));
         return false;
     }
 }

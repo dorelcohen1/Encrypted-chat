@@ -1,34 +1,40 @@
 #include <iostream>
 #include <thread>
-#include <mutex>
+#include "logger.hpp"
+#include <conio.h>
 #include <atomic> // Added for thread-safe flags
 #include <limits> // added for std::numeric_limits and Minimum and maximum values
 #include "connection.hpp"
 
-std::mutex console_mtx;
 std::atomic<bool> running{ false }; // Changed to atomic
 // atomic is used here to ensure that the 'running' flag can be safely read and written by multiple threads without data races.
 
 void message_listener(Connection& conn)
 {
+    std::string msg = "";
+
     while (running)
     {
-        std::string msg = conn.receive_secure_msg();
+        msg = conn.receive_secure_msg();
 
-        // Check if connection died during receive
-        if (msg.empty() && !conn.is_alive())
+        // Exit quietly if the local user already stopped the session
+        if (!running)
         {
-            std::lock_guard<std::mutex> lock(console_mtx);
-            std::cout << "\n[System]: Connection lost. Press Enter to return to menu." << std::endl;
-            running = false; // This tells the main thread to stop
             break;
         }
 
+        // Handle remote disconnect cleanly without leaving a broken prompt
+        if (msg.empty() && !conn.is_alive())
+        {
+            Logger::get().log_and_end_chat(LogLevel::WARN, "Connection lost.");
+            running = false;
+            break;
+        }
+
+        // Display non-empty received messages with local timestamp
         if (!msg.empty())
         {
-            std::lock_guard<std::mutex> lock(console_mtx);
-            std::cout << "\r[Friend]: " << msg << std::endl;
-            std::cout << "[you   ]: " << std::flush;
+            Logger::get().log_chat_received(DEFAULT_PEER_LABEL, msg);
         }
     }
 }
@@ -154,11 +160,12 @@ int prompt_for_port(const std::string& prompt_label)
     // Loop until a valid port or default shortcut is entered
     while (!valid_port)
     {
-        std::cout << prompt_label << " (" << MIN_PORT << "-" << MAX_PORT << ", or " << USE_DEFAULT_PORT << " for default " << PORT << "): ";
+
+        Logger::get().print_raw(prompt_label + " (" + std::to_string(MIN_PORT) + "-" + std::to_string(MAX_PORT) + ", or " + std::to_string(USE_DEFAULT_PORT) + " for default " + std::to_string(PORT) + "): ");
 
         if (!read_int_safely(port))
         {
-            std::cout << "Invalid input. Please enter a numeric port." << std::endl;
+            Logger::get().log(LogLevel::ERR, "Invalid input. Please enter a numeric port.");
             continue;
         }
 
@@ -169,7 +176,7 @@ int prompt_for_port(const std::string& prompt_label)
         }
         else if (port < MIN_PORT || port > MAX_PORT)
         {
-            std::cout << "Invalid port. Please enter a number between " << MIN_PORT << " and " << MAX_PORT << "." << std::endl;
+            Logger::get().log(LogLevel::ERR, "Invalid port. Please enter a number between " + std::to_string(MIN_PORT) + " and " + std::to_string(MAX_PORT) + ".");
         }
         else
         {
@@ -190,11 +197,11 @@ void prompt_for_connection_target(std::string& out_ip, int& out_port)
     // Ask whether to connect over local loopback or to a remote peer IP
     while (!valid_mode)
     {
-        std::cout << "\nConnection Target:\n" << CONNECT_MODE_LOOPBACK << ". Loopback (" << IP_ADDRESS << ")\n" << CONNECT_MODE_MANUAL << ". Enter Peer IP & Port\nChoice: ";
+        Logger::get().print_raw("\nConnection Target:\n" + std::to_string(CONNECT_MODE_LOOPBACK) + ". Loopback (" + IP_ADDRESS + ")\n" + std::to_string(CONNECT_MODE_MANUAL) + ". Enter Peer IP & Port\nChoice: ");
 
         if (!read_int_safely(connect_mode))
         {
-            std::cout << "Invalid input. Please enter " << CONNECT_MODE_LOOPBACK << " or " << CONNECT_MODE_MANUAL << "." << std::endl;
+            Logger::get().log(LogLevel::ERR, "Invalid input. Please enter " + std::to_string(CONNECT_MODE_LOOPBACK) + " or " + std::to_string(CONNECT_MODE_MANUAL) + ".");
             continue;
         }
 
@@ -208,12 +215,12 @@ void prompt_for_connection_target(std::string& out_ip, int& out_port)
             // Prompt until a strictly valid IPv4 address is provided
             while (!valid_ip)
             {
-                std::cout << "Enter Peer IP: ";
+                Logger::get().print_raw("Enter Peer IP: ");
                 std::getline(std::cin, out_ip);
 
                 if (!is_valid_ipv4(out_ip))
                 {
-                    std::cout << "Invalid IP address. Please enter a valid IPv4 address." << std::endl;
+                    Logger::get().log(LogLevel::ERR, "Invalid IP address. Please enter a valid IPv4 address.");
                 }
                 else
                 {
@@ -225,7 +232,7 @@ void prompt_for_connection_target(std::string& out_ip, int& out_port)
         }
         else
         {
-            std::cout << "Invalid choice. Please enter " << CONNECT_MODE_LOOPBACK << " or " << CONNECT_MODE_MANUAL << "." << std::endl;
+            Logger::get().log(LogLevel::ERR, "Invalid choice. Please enter " + std::to_string(CONNECT_MODE_LOOPBACK) + " or " + std::to_string(CONNECT_MODE_MANUAL) + ".");
         }
     }
 
@@ -233,6 +240,53 @@ void prompt_for_connection_target(std::string& out_ip, int& out_port)
     out_port = prompt_for_port("Enter Peer Port");
 }
 
+// Reads a line non-blockingly via _kbhit/_getch while preserving live typing on interrupts
+bool read_chat_line(std::string& out_line)
+{
+    int key_code = 0;
+    bool line_ready = false;
+
+    // Poll keyboard input while the chat session remains active
+    while (running)
+    {
+        while (_kbhit())
+        {
+            key_code = _getch();
+
+            // Consume and ignore two-byte extended keys (arrows, F-keys, etc.)
+            if (key_code == KEY_EXTENDED_ZERO || key_code == KEY_EXTENDED_PREFIX)
+            {
+                (void)_getch();
+                continue;
+            }
+
+            // Submit the completed message when Enter is pressed
+            if (key_code == KEY_ENTER_CR || key_code == KEY_ENTER_LF)
+            {
+                line_ready = Logger::get().submit_typing_line(out_line);
+                if (line_ready)
+                {
+                    return true;
+                }
+            }
+            else if (key_code == KEY_BACKSPACE || key_code == KEY_DELETE_BACKSPACE)
+            {
+                // Erase the last typed character
+                Logger::get().backspace_typing_char();
+            }
+            else if (key_code >= ASCII_PRINTABLE_MIN && key_code <= ASCII_PRINTABLE_MAX)
+            {
+                // Add printable ASCII characters to the typing buffer
+                Logger::get().append_typing_char(static_cast<char>(key_code));
+            }
+        }
+
+        // Sleep briefly to keep CPU usage near zero while idle
+        Sleep(INPUT_POLL_DELAY_MS);
+    }
+
+    return false;
+}
 
 int main()
 {
@@ -244,11 +298,15 @@ int main()
         std::string ip = "";
         int port = PORT;
 
-        std::cout << "\n--- ENCRYPTED P2P CHAT ---\n" << MENU_HOST << ". Host\n" << MENU_CONNECT << ". Connect\n" << MENU_EXIT << ". Exit\nChoice: ";
+        Logger::get().print_raw("\n--- ENCRYPTED P2P CHAT ---", true);
+        Logger::get().print_raw(std::to_string(MENU_HOST) + ". Host", true);
+        Logger::get().print_raw(std::to_string(MENU_CONNECT) + ". Connect", true);
+        Logger::get().print_raw(std::to_string(MENU_EXIT) + ". Exit", true);
+        Logger::get().print_raw("Choice: ");
 
         if (!read_int_safely(choice))
         {
-            std::cout << "Invalid menu choice. Please enter a number." << std::endl;
+            Logger::get().log(LogLevel::ERR, "Invalid menu choice. Please enter a number.");
             continue;
         }
 
@@ -279,50 +337,54 @@ int main()
         }
         else
         {
-            std::cout << "Invalid choice. Please select " << MENU_HOST << ", " << MENU_CONNECT << ", or " << MENU_EXIT << "." << std::endl;
+            Logger::get().log(LogLevel::ERR, "Invalid choice. Please select " + std::to_string(MENU_HOST) + ", " + std::to_string(MENU_CONNECT) + ", or " + std::to_string(MENU_EXIT) + ".");
             continue;
         }
 
         running = true;
-        std::cout << "Secure link established! (type 'menu' to go back)\n\n\n";
+        Logger::get().log(LogLevel::INFO, "Secure link established! (type 'menu' to go back)");
+        Logger::get().set_chat_active(true);
 
         std::thread listener(message_listener, std::ref(conn));
 
         while (running)
         {
-            // Prompt printing
-            {
-                std::lock_guard<std::mutex> lock(console_mtx);
-                std::cout << "[you   ]: " << std::flush;
-            }
+            std::string input = "";
 
-            std::string input;
-            std::getline(std::cin, input);
+            // Show the typing prompt if not already visible
+            Logger::get().show_input_prompt();
 
-            // If listener thread killed 'running' while we were waiting for input
-            if (!running)
+            // Wait for completed line or exit immediately if connection drops
+            if (!read_chat_line(input))
             {
                 break;
             }
 
-            if (input == "menu" || input == "exit") 
+            if (input == "menu" || input == "exit")
             {
+                Logger::get().set_chat_active(false);
                 running = false;
+
                 if (!conn.stop())
                 {
-                    std::cerr << "[Error] Failed to stop connection." << std::endl;
-					return 1;
+                    Logger::get().log(LogLevel::ERR, "Failed to stop connection.");
+                    return 1;
                 }
+
                 break;
             }
 
-            if (!input.empty()) 
+            if (!input.empty())
             {
-                if (!conn.send_secure_msg(input)) 
+                if (!conn.send_secure_msg(input))
                 {
+                    Logger::get().set_chat_active(false);
                     running = false;
                     break;
                 }
+
+                // Log confirmed sent message in place of the typing prompt
+                Logger::get().log_chat_sent(input);
             }
         }
 
@@ -331,7 +393,8 @@ int main()
             listener.join();
         }
 
-        std::cout << "[System]: Returning to Main Menu..." << std::endl;
+        Logger::get().set_chat_active(false);
+        Logger::get().log(LogLevel::INFO, "Returning to Main Menu...");
     }
 
     return 0;
