@@ -1,3 +1,8 @@
+#pragma once
+
+#include "contacts.hpp"
+#include "crypto_cng.hpp"
+
 #include "encryption.hpp"
 #include "p2p.hpp"
 #include "hard_numbers.hpp"
@@ -31,23 +36,59 @@ public:
         return false;
     }
 
+    // Returns the verified peer's saved name or short key label
+    std::string get_peer_display_name() const;
+
 private:
     std::unique_ptr<network> m_net;
     std::unique_ptr<Encryption> m_crypto;
 
-    // Internal helper to exchange the key
-    void handle_handshake(bool is_host);
+    KeyBytes m_peerPublicKey;
+
+    // Ensures the local user has a permanent (per-run) ECDSA key pair in ContactBook
+    bool ensure_local_identity();
+
+    // Performs 3-step mutual authenticated ECDH + ECDSA handshake
+    bool handle_handshake(bool is_host);
 };
 
 
 
 
 // --constructor implementation-- //
-
-Connection::Connection() : m_crypto(std::make_unique<Encryption>())
+Connection::Connection() : m_crypto(std::make_unique<Encryption>()), m_peerPublicKey()
 {
-    // Initialize with default network settings first
+    // Initialize default network and ensure local permanent identity exists
     m_net = std::make_unique<network>();
+    ensure_local_identity();
+}
+
+bool Connection::ensure_local_identity()
+{
+    CryptoBytes pub_key;
+    CryptoBytes priv_key;
+
+    // Reuse existing per-run identity if already generated
+    if (ContactBook::get().has_local_identity())
+    {
+        return true;
+    }
+
+    // Generate a new ECDSA P-256 identity key pair and store in ContactBook
+    if (!CryptoCNG::generate_identity_keypair(pub_key, priv_key))
+    {
+        Logger::get().log(LogLevel::ERR, "Failed to generate local identity key pair.");
+        return false;
+    }
+
+    ContactBook::get().set_local_identity(pub_key, priv_key);
+    Logger::get().log(LogLevel::CRYPTO, "Local identity ready: " + ContactBook::get().get_display_name(pub_key));
+    return true;
+}
+
+std::string Connection::get_peer_display_name() const
+{
+    return ContactBook::get().get_display_name(m_peerPublicKey);
 }
 
 
@@ -63,31 +104,37 @@ bool Connection::establish_as_host(int port)
     // 2. Start listening for incoming connections
     if (!m_net->accept_connection())
     {
-        // Return false if accept_connection fails
         return false;
     }
 
-    // 3. Perform the handshake to exchange keys
-    handle_handshake(true);
+    // 3. Perform authenticated handshake; disconnect if verification fails
+    if (!handle_handshake(true))
+    {
+        m_net->disconnect();
+        return false;
+    }
 
-    // 4. Return true to indicate successful establishment
     return true;
 }
 
 bool Connection::establish_as_client(const std::string& ip, int port)
 {
-	// 1. Create a new network object with the provided IP and port
+    // 1. Create a new network object with the provided IP and port
     m_net = std::make_unique<network>(ip, port);
 
-	// 2. Attempt to connect to the host
-    if (!m_net->connect_to_peer()) 
+    // 2. Attempt to connect to the host
+    if (!m_net->connect_to_peer())
     {
-		// If connect_to_peer fails, we return false to indicate failure
         return false;
     }
-	// 3. Perform the handshake to exchange keys
-    handle_handshake(false);
-	// 4. Return true to indicate successful establishment
+
+    // 3. Perform authenticated handshake; disconnect if verification fails
+    if (!handle_handshake(false))
+    {
+        m_net->disconnect();
+        return false;
+    }
+
     return true;
 }
 
@@ -95,50 +142,275 @@ bool Connection::establish_as_client(const std::string& ip, int port)
 
 // --internal handshake method-- //
 
-void Connection::handle_handshake(bool is_host)
+bool Connection::handle_handshake(bool is_host)
 {
+    CryptoBytes my_id_pub = ContactBook::get().get_local_public_key();
+    CryptoBytes my_id_priv = ContactBook::get().get_local_private_key();
+    CryptoBytes my_eph_pub;
+    CryptoBytes my_eph_priv;
+    CryptoBytes peer_eph_pub;
+    CryptoBytes peer_id_pub;
+    CryptoBytes ecdh_secret;
+    CryptoBytes transcript;
+    CryptoBytes hs_key_vec;
+    CryptoBytes chat_key_vec;
+    CryptoBytes my_sig;
+    CryptoBytes peer_sig;
+    std::array<uint8_t, AES_KEY_BYTE_SIZE> hs_key_arr{};
+    std::array<uint8_t, AES_KEY_BYTE_SIZE> chat_key_arr{};
+    std::string received = "";
+    std::string raw_auth = "";
+    std::string enc_auth = "";
+    std::string dec_auth = "";
+    std::size_t i = 0;
+
+    // Confirm local permanent identity is ready
+    if (my_id_pub.empty() || my_id_priv.empty())
+    {
+        Logger::get().log(LogLevel::ERR, "Handshake aborted: local identity missing.");
+        return false;
+    }
+
+    // Generate fresh temporary ECDH P-256 key pair for this session only
+    if (!CryptoCNG::generate_ephemeral_keypair(my_eph_pub, my_eph_priv))
+    {
+        Logger::get().log(LogLevel::ERR, "Handshake aborted: failed to generate temporary keys.");
+        return false;
+    }
+
     if (is_host)
     {
-        // 1. Get the raw 32-byte key
-        std::array<uint8_t, 32> rawKey = m_crypto->GetKey();
-
-        // 2. Convert key to a Hex String (similar to Encrypt logic)
-        std::ostringstream hexKey;
-        for (uint8_t byte : rawKey) 
+        // Step 1 (Host -> Client): Send Host's temporary ECDH public key
+        if (!m_net->send_data(std::string(HANDSHAKE_PREFIX_EPH) + CryptoCNG::bytes_to_hex(my_eph_pub)))
         {
-            hexKey << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(byte);
+            return false;
         }
 
-        // 3. Add the Header and send
-        std::string handshake_msg = "KEY:" + hexKey.str();
-        m_net->send_data(handshake_msg);
-        Logger::get().log(LogLevel::CRYPTO, "Handshake: Key sent to friend.");
+        // Step 2 (Host <- Client): Receive Client's ephemeral key + encrypted identity & signature
+        received = m_net->receive_data();
+        if (received.length() != (HANDSHAKE_PREFIX_AUTH_LEN + P256_PUB_HEX_LEN + HANDSHAKE_SEP_LEN + AUTH_PAYLOAD_HEX_LEN))
+        {
+            Logger::get().log(LogLevel::ERR, "Handshake failed: invalid AUTH packet length.");
+            return false;
+        }
+
+        if (received.substr(0, HANDSHAKE_PREFIX_AUTH_LEN) != HANDSHAKE_PREFIX_AUTH)
+        {
+            Logger::get().log(LogLevel::ERR, "Handshake failed: missing AUTH prefix.");
+            return false;
+        }
+
+        if (!CryptoCNG::hex_to_bytes(received.substr(HANDSHAKE_PREFIX_AUTH_LEN, P256_PUB_HEX_LEN), peer_eph_pub))
+        {
+            Logger::get().log(LogLevel::ERR, "Handshake failed: malformed peer ephemeral key.");
+            return false;
+        }
+
+        enc_auth = received.substr(HANDSHAKE_PREFIX_AUTH_LEN + P256_PUB_HEX_LEN + HANDSHAKE_SEP_LEN);
+
+        // Compute ECDH shared secret and transcript (Eph_Host || Eph_Client)
+        if (!CryptoCNG::compute_ecdh_secret(my_eph_priv, peer_eph_pub, ecdh_secret))
+        {
+            Logger::get().log(LogLevel::ERR, "Handshake failed: ECDH secret agreement error.");
+            return false;
+        }
+
+        transcript = my_eph_pub;
+        for (i = 0; i < peer_eph_pub.size(); ++i)
+        {
+            transcript.push_back(peer_eph_pub[i]);
+        }
+
+        // Derive temporary handshake encryption key to decrypt Client's identity proof
+        if (!CryptoCNG::derive_key(ecdh_secret, transcript, KDF_LABEL_HANDSHAKE, hs_key_vec))
+        {
+            return false;
+        }
+
+        for (i = 0; i < AES_KEY_BYTE_SIZE; ++i)
+        {
+            hs_key_arr[i] = hs_key_vec[i];
+        }
+
+        Encryption hs_crypto(hs_key_arr);
+        dec_auth = hs_crypto.Decrypt(enc_auth);
+        if (dec_auth.length() != AUTH_PAYLOAD_RAW_LEN)
+        {
+            Logger::get().log(LogLevel::ERR, "Handshake failed: invalid decrypted AUTH size.");
+            return false;
+        }
+
+        peer_id_pub.assign(dec_auth.begin(), dec_auth.begin() + P256_PUBLIC_KEY_SIZE);
+        peer_sig.assign(dec_auth.begin() + P256_PUBLIC_KEY_SIZE, dec_auth.end());
+
+        // Verify Client actually holds the private key matching peer_id_pub
+        if (!CryptoCNG::verify_signature(peer_id_pub, transcript, peer_sig))
+        {
+            Logger::get().log(LogLevel::ERR, "Handshake failed: peer identity signature verification failed!");
+            return false;
+        }
+
+        // Step 3 (Host -> Client): Sign transcript and send encrypted Host identity proof
+        if (!CryptoCNG::sign_data(my_id_priv, transcript, my_sig))
+        {
+            return false;
+        }
+
+        raw_auth.reserve(AUTH_PAYLOAD_RAW_LEN);
+        for (i = 0; i < my_id_pub.size(); ++i)
+        {
+            raw_auth.push_back(static_cast<char>(my_id_pub[i]));
+        }
+
+        for (i = 0; i < my_sig.size(); ++i)
+        {
+            raw_auth.push_back(static_cast<char>(my_sig[i]));
+        }
+
+        if (!m_net->send_data(std::string(HANDSHAKE_PREFIX_ID) + hs_crypto.Encrypt(raw_auth)))
+        {
+            return false;
+        }
     }
     else
     {
-        // 1. Wait for the key
-        std::string received = m_net->receive_data();
-
-        // 2. Verify the Header
-        if (received.length() >= 4 && received.substr(0, 4) == "KEY:")
+        // Step 1 (Client <- Host): Receive Host's temporary ECDH public key
+        received = m_net->receive_data();
+        if (received.length() != (HANDSHAKE_PREFIX_EPH_LEN + P256_PUB_HEX_LEN) ||
+            received.substr(0, HANDSHAKE_PREFIX_EPH_LEN) != HANDSHAKE_PREFIX_EPH)
         {
-            std::string hexKey = received.substr(4);
-            std::array<uint8_t, 32> sharedKey;
+            Logger::get().log(LogLevel::ERR, "Handshake failed: invalid EPH packet from host.");
+            return false;
+        }
 
-            // 3. Convert Hex back to 32 bytes
-            for (size_t i = 0; i < 32; ++i) 
-            {
-                std::string byteString = hexKey.substr(i * 2, 2);
-                sharedKey[i] = static_cast<uint8_t>(strtol(byteString.c_str(), nullptr, 16));
-            }
+        if (!CryptoCNG::hex_to_bytes(received.substr(HANDSHAKE_PREFIX_EPH_LEN), peer_eph_pub))
+        {
+            Logger::get().log(LogLevel::ERR, "Handshake failed: malformed host ephemeral key.");
+            return false;
+        }
 
-            // 4. Update our Encryption object with the friend's key
-            m_crypto = std::make_unique<Encryption>(sharedKey);
-            Logger::get().log(LogLevel::CRYPTO, "Handshake: Key received and synchronized!");
+        // Compute ECDH shared secret and transcript (Eph_Host || Eph_Client)
+        if (!CryptoCNG::compute_ecdh_secret(my_eph_priv, peer_eph_pub, ecdh_secret))
+        {
+            Logger::get().log(LogLevel::ERR, "Handshake failed: ECDH secret agreement error.");
+            return false;
+        }
+
+        transcript = peer_eph_pub;
+        for (i = 0; i < my_eph_pub.size(); ++i)
+        {
+            transcript.push_back(my_eph_pub[i]);
+        }
+
+        // Derive temporary handshake encryption key
+        if (!CryptoCNG::derive_key(ecdh_secret, transcript, KDF_LABEL_HANDSHAKE, hs_key_vec))
+        {
+            return false;
+        }
+
+        for (i = 0; i < AES_KEY_BYTE_SIZE; ++i)
+        {
+            hs_key_arr[i] = hs_key_vec[i];
+        }
+
+        Encryption hs_crypto(hs_key_arr);
+
+        // Step 2 (Client -> Host): Sign transcript and send ephemeral key + encrypted identity proof
+        if (!CryptoCNG::sign_data(my_id_priv, transcript, my_sig))
+        {
+            return false;
+        }
+
+        raw_auth.reserve(AUTH_PAYLOAD_RAW_LEN);
+        for (i = 0; i < my_id_pub.size(); ++i)
+        {
+            raw_auth.push_back(static_cast<char>(my_id_pub[i]));
+        }
+
+        for (i = 0; i < my_sig.size(); ++i)
+        {
+            raw_auth.push_back(static_cast<char>(my_sig[i]));
+        }
+
+        if (!m_net->send_data(std::string(HANDSHAKE_PREFIX_AUTH) + CryptoCNG::bytes_to_hex(my_eph_pub) + HANDSHAKE_FIELD_SEP + hs_crypto.Encrypt(raw_auth)))
+        {
+            return false;
+        }
+
+        // Step 3 (Client <- Host): Receive and verify Host's encrypted identity proof
+        received = m_net->receive_data();
+        if (received.length() != (HANDSHAKE_PREFIX_ID_LEN + AUTH_PAYLOAD_HEX_LEN) ||
+            received.substr(0, HANDSHAKE_PREFIX_ID_LEN) != HANDSHAKE_PREFIX_ID)
+        {
+            Logger::get().log(LogLevel::ERR, "Handshake failed: invalid ID packet from host.");
+            return false;
+        }
+
+        dec_auth = hs_crypto.Decrypt(received.substr(HANDSHAKE_PREFIX_ID_LEN));
+        if (dec_auth.length() != AUTH_PAYLOAD_RAW_LEN)
+        {
+            Logger::get().log(LogLevel::ERR, "Handshake failed: invalid decrypted ID size.");
+            return false;
+        }
+
+        peer_id_pub.assign(dec_auth.begin(), dec_auth.begin() + P256_PUBLIC_KEY_SIZE);
+        peer_sig.assign(dec_auth.begin() + P256_PUBLIC_KEY_SIZE, dec_auth.end());
+
+        if (!CryptoCNG::verify_signature(peer_id_pub, transcript, peer_sig))
+        {
+            Logger::get().log(LogLevel::ERR, "Handshake failed: host identity signature verification failed!");
+            return false;
         }
     }
+
+    // Bind both verified identities into the final transcript and derive the 256-bit chat key
+    if (is_host)
+    {
+        for (i = 0; i < my_id_pub.size(); ++i)
+        {
+            transcript.push_back(my_id_pub[i]);
+        }
+
+        for (i = 0; i < peer_id_pub.size(); ++i)
+        {
+            transcript.push_back(peer_id_pub[i]);
+        }
+    }
+    else
+    {
+        for (i = 0; i < peer_id_pub.size(); ++i)
+        {
+            transcript.push_back(peer_id_pub[i]);
+        }
+
+        for (i = 0; i < my_id_pub.size(); ++i)
+        {
+            transcript.push_back(my_id_pub[i]);
+        }
+    }
+
+    if (!CryptoCNG::derive_key(ecdh_secret, transcript, KDF_LABEL_CHAT, chat_key_vec))
+    {
+        Logger::get().log(LogLevel::ERR, "Handshake failed: could not derive chat key.");
+        return false;
+    }
+
+    for (i = 0; i < AES_KEY_BYTE_SIZE; ++i)
+    {
+        chat_key_arr[i] = chat_key_vec[i];
+    }
+
+    // Register verified peer in ContactBook and load the shared 256-bit session key
+    m_peerPublicKey = peer_id_pub;
+    ContactBook::get().add_or_update_contact(m_peerPublicKey);
+    m_crypto = std::make_unique<Encryption>(chat_key_arr);
+
+    Logger::get().log(LogLevel::CRYPTO, "Mutual identity verified with " + ContactBook::get().get_display_name(m_peerPublicKey) + ". Chat key synchronized!");
+    return true;
 }
 
+
+// --internal handshake method-- //
 
 
 
@@ -183,3 +455,4 @@ std::string Connection::receive_secure_msg()
 
     return m_crypto->Decrypt(ciphertext);
 }
+

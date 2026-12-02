@@ -34,7 +34,7 @@ void message_listener(Connection& conn)
         // Display non-empty received messages with local timestamp
         if (!msg.empty())
         {
-            Logger::get().log_chat_received(DEFAULT_PEER_LABEL, msg);
+            Logger::get().log_chat_received(conn.get_peer_display_name(), msg);
         }
     }
 }
@@ -342,7 +342,7 @@ int main()
         }
 
         running = true;
-        Logger::get().log(LogLevel::INFO, "Secure link established! (type 'menu' to go back)");
+        Logger::get().log(LogLevel::INFO, "Secure link established with " + conn.get_peer_display_name() + "! (type 'menu' to go back)");
         Logger::get().set_chat_active(true);
 
         std::thread listener(message_listener, std::ref(conn));

@@ -4,8 +4,9 @@
 #include <sstream> // this header is needed for std::ostringstream
 // for bit control:
 #include <cstdint> // this header is needed for uint8_t
-#include <random>  // this header is needed for std::random_device, std::mt19937, and std::uniform_int_distribution
+#include "crypto_cng.hpp"
 #include <iomanip> // this header is needed for std::setw and std::setfill
+#include "hard_numbers.hpp"
 
 class Encryption 
 {
@@ -13,25 +14,16 @@ public:
 
     Encryption() : m_encryptionKey{}
     {
-        // since this is only a POC we will implement a simple  //
-        // encryption algorithm instead of making aes-256       //
-        // for the poc we will implment Xor-256                 //
+        // Generate 32 cryptographically secure random bytes via Windows CNG
+        CryptoBytes random_bytes;
+        std::size_t i = 0;
 
-        // -- set the key to a random 32-byte value --
-
-        // 1. Hardware-based entropy source for random seeds
-        std::random_device rd;
-
-        // 2. Mersenne Twister pseudo-random generator engine seeded with rd
-        std::mt19937 generator(rd());
-
-        // 3. Uniform distribution producing byte values from 0x00 to 0xFF (0 to 255)
-        std::uniform_int_distribution<uint16_t> distribution(0, 255);
-
-        // 4. Fill each byte of the 32-byte key
-        for (size_t i = 0; i < Encryption::m_encryptionKey.size(); ++i)
+        if (CryptoCNG::random_bytes(random_bytes, AES_KEY_BYTE_SIZE))
         {
-            Encryption::m_encryptionKey[i] = static_cast<uint8_t>(distribution(generator));
+            for (i = 0; i < m_encryptionKey.size(); ++i)
+            {
+                m_encryptionKey[i] = random_bytes[i];
+            }
         }
     }
 

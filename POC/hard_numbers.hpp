@@ -122,3 +122,63 @@ constexpr const char* ANSI_CLEAR_LINE = "\r\033[2K";
 
 // Sequence used to visually erase a single typed character on backspace
 constexpr const char* BACKSPACE_ERASE_SEQ = "\b \b";
+
+// -- Cryptography & Contact Key Size Constants (Windows CNG P-256) -- //
+
+// Byte length of a single 256-bit elliptic curve coordinate or scalar
+constexpr std::size_t P256_COORD_SIZE = 32;
+
+// Byte length of an uncompressed P-256 public key (X || Y)
+constexpr std::size_t P256_PUBLIC_KEY_SIZE = 64;
+
+// Byte length of a P-256 private key payload (X || Y || d)
+constexpr std::size_t P256_PRIVATE_KEY_SIZE = 96;
+
+// Number of leading key bytes shown when formatting an unsaved peer's display label
+constexpr std::size_t KEY_PREVIEW_BYTE_COUNT = 4;
+
+// Character width for formatting a single byte as hex in display labels
+constexpr int HEX_BYTE_WIDTH = 2;
+
+// Prefix used for unsaved peers when generating a temporary display label
+constexpr const char* UNSAVED_PEER_PREFIX = "Peer-";
+
+// -- Windows CNG Crypto & Handshake Constants -- //
+
+// Bit length for NIST P-256 elliptic curve keys
+constexpr unsigned long P256_KEY_BITS = 256;
+
+// Byte length of a SHA-256 digest and 256-bit symmetric session key
+constexpr std::size_t SHA256_DIGEST_SIZE = 32;
+constexpr std::size_t AES_KEY_BYTE_SIZE = 32;
+
+// Byte length of a raw P-256 ECDSA signature (R || S)
+constexpr std::size_t ECDSA_P256_SIGNATURE_SIZE = 64;
+
+// Number of BCryptBuffer entries passed to BCryptDeriveKey
+constexpr unsigned long KDF_PARAM_BUFFER_COUNT = 1;
+
+// Numeric radix used when parsing hexadecimal strings
+constexpr unsigned int HEX_RADIX = 16;
+
+// Handshake message prefixes and field separator
+constexpr const char* HANDSHAKE_PREFIX_EPH = "EPH:";
+constexpr std::size_t HANDSHAKE_PREFIX_EPH_LEN = 4;
+
+constexpr const char* HANDSHAKE_PREFIX_AUTH = "AUTH:";
+constexpr std::size_t HANDSHAKE_PREFIX_AUTH_LEN = 5;
+
+constexpr const char* HANDSHAKE_PREFIX_ID = "ID:";
+constexpr std::size_t HANDSHAKE_PREFIX_ID_LEN = 3;
+
+constexpr const char* HANDSHAKE_FIELD_SEP = ":";
+constexpr std::size_t HANDSHAKE_SEP_LEN = 1;
+
+// Expected hex/raw payload sizes for handshake validation
+constexpr std::size_t P256_PUB_HEX_LEN = P256_PUBLIC_KEY_SIZE * 2;
+constexpr std::size_t AUTH_PAYLOAD_RAW_LEN = P256_PUBLIC_KEY_SIZE + ECDSA_P256_SIGNATURE_SIZE;
+constexpr std::size_t AUTH_PAYLOAD_HEX_LEN = AUTH_PAYLOAD_RAW_LEN * 2;
+
+// Domain separation labels for key derivation
+constexpr const char* KDF_LABEL_HANDSHAKE = "HS";
+constexpr const char* KDF_LABEL_CHAT = "CHAT";
