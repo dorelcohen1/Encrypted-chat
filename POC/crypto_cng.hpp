@@ -71,10 +71,6 @@ private:
     static bool import_ecc_blob(BCRYPT_ALG_HANDLE alg_handle, LPCWSTR blob_type, ULONG magic, const CryptoBytes& raw_bytes, BCRYPT_KEY_HANDLE& out_key);
 };
 
-
-
-
-
 // --randomness and hashing implementations-- //
 
 bool CryptoCNG::random_bytes(CryptoBytes& out_buffer, std::size_t byte_count)
@@ -163,10 +159,6 @@ bool CryptoCNG::sha256(const CryptoBytes& input, CryptoBytes& out_digest)
 
     return ok;
 }
-
-
-
-
 
 // --identity and ephemeral key pair implementations-- //
 
@@ -394,10 +386,6 @@ bool CryptoCNG::derive_key(const CryptoBytes& secret, const CryptoBytes& transcr
     return sha256(combined, out_key);
 }
 
-
-
-
-
 // --hex conversion helpers-- //
 
 std::string CryptoCNG::bytes_to_hex(const CryptoBytes& bytes)
@@ -448,10 +436,6 @@ bool CryptoCNG::hex_to_bytes(const std::string& hex, CryptoBytes& out_bytes)
 
     return true;
 }
-
-
-
-
 
 // --internal CNG blob helpers-- //
 

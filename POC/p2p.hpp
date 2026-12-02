@@ -35,19 +35,15 @@ private:
     std::unique_ptr<asio::ip::tcp::socket> session_socket_;
 };
 
-
-
-
-
 // --constructor and destructor implementations-- //
 
-// Parameterized Constructor
+// --Parameterized Constructor-- //
 network::network(const std::string& ip, int p) : port(p), ip_address(ip)
 {
     // acceptor_ and session_socket_ remain nullptr until accept or connect
 }
 
-// Default Constructor
+// --Default Constructor and Destructor-- //
 network::network() : port(PORT), ip_address(IP_ADDRESS)
 {
     // acceptor_ and session_socket_ remain nullptr until accept or connect

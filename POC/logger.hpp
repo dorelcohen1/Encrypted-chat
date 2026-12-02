@@ -99,10 +99,6 @@ private:
     DbSinkCallback m_dbCallback;
 };
 
-
-
-
-
 // --constructor and singleton implementations-- //
 
 Logger::Logger() : m_chatActive(false), m_promptVisible(false), m_typingBuffer(""), m_dbCallback(nullptr)
@@ -117,7 +113,6 @@ Logger& Logger::get()
     static Logger instance;
     return instance;
 }
-
 
 // --configuration methods-- //
 

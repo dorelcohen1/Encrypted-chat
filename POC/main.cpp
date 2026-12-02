@@ -6,8 +6,8 @@
 #include <limits> // added for std::numeric_limits and Minimum and maximum values
 #include "connection.hpp"
 
-std::atomic<bool> running{ false }; // Changed to atomic
 // atomic is used here to ensure that the 'running' flag can be safely read and written by multiple threads without data races.
+std::atomic<bool> running{ false }; // Changed to atomic
 
 void message_listener(Connection& conn)
 {

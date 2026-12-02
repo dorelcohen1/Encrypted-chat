@@ -52,9 +52,6 @@ private:
     bool handle_handshake(bool is_host);
 };
 
-
-
-
 // --constructor implementation-- //
 Connection::Connection() : m_crypto(std::make_unique<Encryption>()), m_peerPublicKey()
 {
@@ -90,9 +87,6 @@ std::string Connection::get_peer_display_name() const
 {
     return ContactBook::get().get_display_name(m_peerPublicKey);
 }
-
-
-
 
 // --role-based establishment methods-- //
 
@@ -137,8 +131,6 @@ bool Connection::establish_as_client(const std::string& ip, int port)
 
     return true;
 }
-
-
 
 // --internal handshake method-- //
 
@@ -408,11 +400,6 @@ bool Connection::handle_handshake(bool is_host)
     Logger::get().log(LogLevel::CRYPTO, "Mutual identity verified with " + ContactBook::get().get_display_name(m_peerPublicKey) + ". Chat key synchronized!");
     return true;
 }
-
-
-// --internal handshake method-- //
-
-
 
 // --high-level messaging methods-- //
 

@@ -101,10 +101,6 @@ private:
     std::map<KeyBytes, Contact> m_contacts;
 };
 
-
-
-
-
 // --struct and singleton constructor implementations-- //
 
 Contact::Contact() : public_key(), name(""), is_saved(false)
@@ -128,10 +124,6 @@ ContactBook& ContactBook::get()
     static ContactBook instance;
     return instance;
 }
-
-
-
-
 
 // --local identity methods-- //
 
@@ -179,10 +171,6 @@ void ContactBook::clear_local_identity()
     m_localIdentity.private_key.clear();
     m_localIdentity.is_initialized = false;
 }
-
-
-
-
 
 // --peer contact management methods-- //
 
@@ -349,10 +337,6 @@ void ContactBook::clear_contacts()
     std::lock_guard<std::mutex> lock(m_contactsMutex);
     m_contacts.clear();
 }
-
-
-
-
 
 // --internal helper methods-- //
 
