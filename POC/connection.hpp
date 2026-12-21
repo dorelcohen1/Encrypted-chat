@@ -180,7 +180,7 @@ bool Connection::handle_handshake(bool is_host)
 
         // Step 2 (Host <- Client): Receive Client's ephemeral key + encrypted identity & signature
         received = m_net->receive_data();
-        if (received.length() != (HANDSHAKE_PREFIX_AUTH_LEN + P256_PUB_HEX_LEN + HANDSHAKE_SEP_LEN + AUTH_PAYLOAD_HEX_LEN))
+        if (received.length() != (HANDSHAKE_PREFIX_AUTH_LEN + P256_PUB_HEX_LEN + HANDSHAKE_SEP_LEN + AUTH_GCM_HEX_LEN))
         {
             Logger::get().log(LogLevel::ERR, "Handshake failed: invalid AUTH packet length.");
             return false;
@@ -331,7 +331,7 @@ bool Connection::handle_handshake(bool is_host)
 
         // Step 3 (Client <- Host): Receive and verify Host's encrypted identity proof
         received = m_net->receive_data();
-        if (received.length() != (HANDSHAKE_PREFIX_ID_LEN + AUTH_PAYLOAD_HEX_LEN) ||
+        if (received.length() != (HANDSHAKE_PREFIX_ID_LEN + AUTH_GCM_HEX_LEN) ||
             received.substr(0, HANDSHAKE_PREFIX_ID_LEN) != HANDSHAKE_PREFIX_ID)
         {
             Logger::get().log(LogLevel::ERR, "Handshake failed: invalid ID packet from host.");
@@ -418,11 +418,11 @@ bool Connection::send_secure_msg(const std::string& plaintext)
 		Logger::get().log(LogLevel::WARN, "Ciphertext is shorter than plaintext, possible data loss!");
         return false; // exit early since this is a critical failure do not send the message
 	}
-	else if (ciphertext.length() > plaintext.length() * 2)
-	{
-		Logger::get().log(LogLevel::WARN, "Ciphertext is unexpectedly long, check encryption logic!");
+    else if (ciphertext.length() > (plaintext.length() * HEX_BYTE_WIDTH) + GCM_HEX_OVERHEAD)
+    {
+        Logger::get().log(LogLevel::WARN, "Ciphertext is unexpectedly long, check encryption logic!");
         return false; // exit early since this is a critical failure do not send the message
-	}
+    }
     else if (plaintext == ciphertext)
     {
         Logger::get().log(LogLevel::WARN, "Encrypted message is identical to plaintext!");

@@ -315,16 +315,16 @@ int main()
         Logger::get().log(LogLevel::ERR, "AES-256-GCM NIST SP 800-38D self-test FAILED!");
         return 1;
     }
-	// Verify Windows CNG P-256 ECDSA/ECDH and SHA-256 against known-good test vectors
-	if (CryptoCNG::run_self_test())
-	{
-		Logger::get().log(LogLevel::CRYPTO, "Windows CNG self-test PASSED!");
-	}
-	else
-	{
-		Logger::get().log(LogLevel::ERR, "Windows CNG self-test FAILED!");
-		return 1;
-	}
+    // Verify Windows CNG CSPRNG, SHA-256, ECDSA P-256, and ECDH P-256 on startup
+    if (CryptoCNG::run_self_test())
+    {
+        Logger::get().log(LogLevel::CRYPTO, "CryptoCNG (CSPRNG, SHA-256, ECDSA, ECDH) self-test PASSED!");
+    }
+    else
+    {
+        Logger::get().log(LogLevel::ERR, "CryptoCNG self-test FAILED!");
+        return 1;
+    }
 
     std::cout << "\n";
 
