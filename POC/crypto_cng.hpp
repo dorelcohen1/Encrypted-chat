@@ -60,6 +60,9 @@ public:
     // Decodes hexadecimal text back into raw bytes
     static bool hex_to_bytes(const std::string& hex, CryptoBytes& out_bytes);
 
+    // Verifies CSPRNG, SHA-256 (NIST), ECDSA P-256 signing, and ECDH P-256 agreement
+    static bool run_self_test();
+
 private:
     // Shared ECC key pair generator for both ECDSA P-256 and ECDH P-256
     static bool generate_ecc_keypair(LPCWSTR alg_id, CryptoBytes& out_pub, CryptoBytes& out_priv);
@@ -540,3 +543,74 @@ bool CryptoCNG::import_ecc_blob(BCRYPT_ALG_HANDLE alg_handle, LPCWSTR blob_type,
     status = BCryptImportKeyPair(alg_handle, nullptr, blob_type, &out_key, blob.data(), static_cast<ULONG>(blob.size()), 0);
     return BCRYPT_SUCCESS(status);
 }
+
+// --startup self-test for Windows CNG primitives-- //
+
+bool CryptoCNG::run_self_test()
+{
+    // Official NIST FIPS 180-4 SHA-256 test vector for "abc"
+    const CryptoBytes sha_input = { 'a', 'b', 'c' };
+    const CryptoBytes sha_expected =
+    {
+        0xBA, 0x78, 0x16, 0xBF, 0x8F, 0x01, 0xCF, 0xEA,
+        0x41, 0x41, 0x40, 0xDE, 0x5D, 0xAE, 0x22, 0x23,
+        0xB0, 0x03, 0x61, 0xA3, 0x96, 0x17, 0x7A, 0x9C,
+        0xB4, 0x10, 0xFF, 0x61, 0xF2, 0x00, 0x15, 0xAD
+    };
+
+    const CryptoBytes sample_msg = { 'p', '2', 'p', '-', 's', 'e', 'l', 'f', '-', 't', 'e', 's', 't' };
+    CryptoBytes sha_digest;
+    CryptoBytes rng_a;
+    CryptoBytes rng_b;
+    CryptoBytes id_pub;
+    CryptoBytes id_priv;
+    CryptoBytes sig;
+    CryptoBytes eph_a_pub;
+    CryptoBytes eph_a_priv;
+    CryptoBytes eph_b_pub;
+    CryptoBytes eph_b_priv;
+    CryptoBytes secret_ab;
+    CryptoBytes secret_ba;
+
+    // 1. Verify SHA-256 matches official NIST vector
+    if (!sha256(sha_input, sha_digest) || sha_digest != sha_expected)
+    {
+        return false;
+    }
+
+    // 2. Verify CSPRNG produces distinct 256-bit buffers
+    if (!random_bytes(rng_a, AES_KEY_BYTE_SIZE) ||
+        !random_bytes(rng_b, AES_KEY_BYTE_SIZE) ||
+        rng_a == rng_b)
+    {
+        return false;
+    }
+
+    // 3. Verify ECDSA P-256 key generation, signing, verification, and tamper rejection
+    if (!generate_identity_keypair(id_pub, id_priv) ||
+        !sign_data(id_priv, sample_msg, sig) ||
+        !verify_signature(id_pub, sample_msg, sig))
+    {
+        return false;
+    }
+
+    sig[0] = static_cast<uint8_t>(sig[0] ^ GCM_TAMPER_TEST_FLIP);
+    if (verify_signature(id_pub, sample_msg, sig))
+    {
+        return false;
+    }
+
+    // 4. Verify ECDH P-256 key agreement produces identical 32-byte secrets on both sides
+    if (!generate_ephemeral_keypair(eph_a_pub, eph_a_priv) ||
+        !generate_ephemeral_keypair(eph_b_pub, eph_b_priv) ||
+        !compute_ecdh_secret(eph_a_priv, eph_b_pub, secret_ab) ||
+        !compute_ecdh_secret(eph_b_priv, eph_a_pub, secret_ba) ||
+        secret_ab.size() != SHA256_DIGEST_SIZE ||
+        secret_ab != secret_ba)
+    {
+        return false;
+    }
+
+    return true;
+}
+

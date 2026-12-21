@@ -145,3 +145,6 @@ constexpr std::size_t GCM_MSB_SHIFT = 7;                                   // Bi
 constexpr std::size_t GCM_LEN_FIELD_BYTES = 8;                             // Byte width of each 64-bit bit-length field in GHASH final block
 constexpr uint8_t GCM_TAMPER_TEST_FLIP = 0x01;                             // Bit flip mask used by negative tamper self-test
 constexpr std::size_t GCM_HEX_OVERHEAD = (GCM_IV_SIZE + GCM_TAG_SIZE) * 2; // Hex char overhead for IV + Tag (56 chars)
+
+// Expected hex length of an AES-256-GCM encrypted AUTH/ID handshake payload (IV + Ciphertext + Tag)
+constexpr std::size_t AUTH_GCM_HEX_LEN = AUTH_PAYLOAD_HEX_LEN + GCM_HEX_OVERHEAD; 

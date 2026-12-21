@@ -7,6 +7,7 @@
 #include "connection.hpp"
 #include "aes256.hpp"
 #include "aes256_gcm.hpp"
+#include "crypto_cng.hpp"
 
 // atomic is used here to ensure that the 'running' flag can be safely read and written by multiple threads without data races.
 std::atomic<bool> running{ false }; // Changed to atomic
@@ -314,6 +315,18 @@ int main()
         Logger::get().log(LogLevel::ERR, "AES-256-GCM NIST SP 800-38D self-test FAILED!");
         return 1;
     }
+	// Verify Windows CNG P-256 ECDSA/ECDH and SHA-256 against known-good test vectors
+	if (CryptoCNG::run_self_test())
+	{
+		Logger::get().log(LogLevel::CRYPTO, "Windows CNG self-test PASSED!");
+	}
+	else
+	{
+		Logger::get().log(LogLevel::ERR, "Windows CNG self-test FAILED!");
+		return 1;
+	}
+
+    std::cout << "\n";
 
     while (true) // Infinite loop to allow returning to menu
     {
