@@ -6,6 +6,7 @@
 #include <limits> // added for std::numeric_limits and Minimum and maximum values
 #include "connection.hpp"
 #include "aes256.hpp"
+#include "aes256_gcm.hpp"
 
 // atomic is used here to ensure that the 'running' flag can be safely read and written by multiple threads without data races.
 std::atomic<bool> running{ false }; // Changed to atomic
@@ -302,6 +303,16 @@ int main()
     {
         Logger::get().log(LogLevel::ERR, "AES-256 FIPS 197 self-test FAILED!");
 		return 1;
+    }
+    // Verify AES-256-GCM (CTR + GHASH) against official NIST SP 800-38D Test Cases 15 & 16
+    if (Aes256Gcm::run_sp800_38d_self_test())
+    {
+        Logger::get().log(LogLevel::CRYPTO, "AES-256-GCM NIST SP 800-38D self-test PASSED!");
+    }
+    else
+    {
+        Logger::get().log(LogLevel::ERR, "AES-256-GCM NIST SP 800-38D self-test FAILED!");
+        return 1;
     }
 
     while (true) // Infinite loop to allow returning to menu

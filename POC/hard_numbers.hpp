@@ -132,3 +132,16 @@ constexpr std::size_t AES_COL_ROW_0 = 0;                   // Byte offsets withi
 constexpr std::size_t AES_COL_ROW_1 = 1;
 constexpr std::size_t AES_COL_ROW_2 = 2;
 constexpr std::size_t AES_COL_ROW_3 = 3;
+
+// -- AES-256-GCM Mode Constants (NIST SP 800-38D) -- //
+
+constexpr std::size_t GCM_IV_SIZE = 12;                                    // Standard 96-bit GCM nonce/IV size in bytes
+constexpr std::size_t GCM_TAG_SIZE = 16;                                   // Standard 128-bit GCM authentication tag size in bytes
+constexpr std::size_t GCM_COUNTER_OFFSET = 12;                             // Starting byte offset of the 32-bit counter in J_0
+constexpr uint8_t GCM_INITIAL_COUNTER_SUFFIX = 0x01;                       // Final byte value of initial counter block J_0 (IV || 0x00000001)
+constexpr uint8_t GCM_GHASH_R_BYTE = 0xE1;                                 // High byte of NIST SP 800-38D GF(2^128) reduction polynomial
+constexpr uint8_t GCM_MSB_MASK = 0x80;                                     // Most significant bit mask for big-endian bit scanning
+constexpr std::size_t GCM_MSB_SHIFT = 7;                                   // Bit shift to carry LSB into MSB during 128-bit right shift
+constexpr std::size_t GCM_LEN_FIELD_BYTES = 8;                             // Byte width of each 64-bit bit-length field in GHASH final block
+constexpr uint8_t GCM_TAMPER_TEST_FLIP = 0x01;                             // Bit flip mask used by negative tamper self-test
+constexpr std::size_t GCM_HEX_OVERHEAD = (GCM_IV_SIZE + GCM_TAG_SIZE) * 2; // Hex char overhead for IV + Tag (56 chars)
