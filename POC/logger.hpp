@@ -38,59 +38,65 @@ public:
     using DbSinkCallback = std::function<void(const std::string& timestamp, const std::string& tag, const std::string& message)>;
 
     // Singleton accessor shared safely across all threads
-    static Logger& get();
+    inline static Logger& get();
 
     // Delete copy/move operations to preserve single mutex ownership
-    Logger(const Logger&) = delete;
-    Logger& operator=(const Logger&) = delete;
+    inline Logger(const Logger&) = delete;
+    inline Logger& operator=(const Logger&) = delete;
 
     // Controls whether incoming logs should reprint the active typing prompt
-    void set_chat_active(bool is_active);
+    inline void set_chat_active(bool is_active);
 
     // Registers an optional database persistence hook for future use
-    void set_db_callback(DbSinkCallback callback);
+    inline void set_db_callback(DbSinkCallback callback);
 
     // Logs a timestamped system, network, or error message
-    void log(LogLevel level, const std::string& message);
+    inline void log(LogLevel level, const std::string& message);
 
     // Logs a confirmed outgoing chat message distinct from the typing prompt
-    void log_chat_sent(const std::string& message);
+    inline void log_chat_sent(const std::string& message);
 
     // Logs an incoming chat message from a peer and preserves the typing prompt
-    void log_chat_received(const std::string& peer_name, const std::string& message);
+    inline void log_chat_received(const std::string& peer_name, const std::string& message);
 
     // Prints the active typing prompt on the current line
-    void show_input_prompt();
+    inline void show_input_prompt();
 
     // Logs a message, moves off an active typing prompt, and disables chat prompt reprinting
-    void log_and_end_chat(LogLevel level, const std::string& message);
+    inline void log_and_end_chat(LogLevel level, const std::string& message);
 
     // Prints un-timestamped raw text for clean interactive menus and inline prompts
-    void print_raw(const std::string& text, bool add_newline = false);
+    inline void print_raw(const std::string& text, bool add_newline = false);
 
     // Appends one typed character to the active buffer and echoes it
-    void append_typing_char(char ch);
+    inline void append_typing_char(char ch);
 
     // Removes the last character from the active typing buffer
-    void backspace_typing_char();
+    inline void backspace_typing_char();
 
     // Clears and returns the completed line when the user presses Enter
-    bool submit_typing_line(std::string& out_line);
+    inline bool submit_typing_line(std::string& out_line);
+
+    // Returns the current local timestamp string in YY-MM-DD HH:MM:SS format
+    inline static std::string current_timestamp();
+
+    // Prints a historical message loaded from the database using its saved timestamp
+    inline void print_history_line(const std::string& timestamp, const std::string& sender_label, const std::string& content);
 
 private:
     Logger();
 
     // Builds the current local timestamp in [YY-MM-DD HH:MM:SS] format
-    std::string build_timestamp() const;
+    inline std::string build_timestamp() const;
 
     // Maps a LogLevel enum value to a fixed-width tag string
-    std::string level_to_tag(LogLevel level) const;
+    inline std::string level_to_tag(LogLevel level) const;
 
     // Invokes the DB hook if registered (placeholder until DB module exists)
-    void forward_to_db(const std::string& timestamp, const std::string& tag, const std::string& message);
+    inline void forward_to_db(const std::string& timestamp, const std::string& tag, const std::string& message);
 
     // Enables ANSI escape processing on the Windows console
-    void enable_virtual_terminal();
+    inline void enable_virtual_terminal();
 
     std::mutex m_logMutex;
     bool m_chatActive;
@@ -101,13 +107,13 @@ private:
 
 // --constructor and singleton implementations-- //
 
-Logger::Logger() : m_chatActive(false), m_promptVisible(false), m_typingBuffer(""), m_dbCallback(nullptr)
+inline Logger::Logger() : m_chatActive(false), m_promptVisible(false), m_typingBuffer(""), m_dbCallback(nullptr)
 {
     // Enable ANSI line-clearing codes in Windows Terminal / Console
     enable_virtual_terminal();
 }
 
-Logger& Logger::get()
+inline Logger& Logger::get()
 {
     // Meyer's singleton is thread-safe in C++11 and later
     static Logger instance;
@@ -116,7 +122,7 @@ Logger& Logger::get()
 
 // --configuration methods-- //
 
-void Logger::set_chat_active(bool is_active)
+inline void Logger::set_chat_active(bool is_active)
 {
     std::lock_guard<std::mutex> lock(m_logMutex);
 
@@ -136,7 +142,7 @@ void Logger::set_chat_active(bool is_active)
     m_chatActive = is_active;
 }
 
-void Logger::set_db_callback(DbSinkCallback callback)
+inline void Logger::set_db_callback(DbSinkCallback callback)
 {
     std::lock_guard<std::mutex> lock(m_logMutex);
     m_dbCallback = callback;
@@ -144,7 +150,7 @@ void Logger::set_db_callback(DbSinkCallback callback)
 
 // --internal helper methods-- //
 
-void Logger::enable_virtual_terminal()
+inline void Logger::enable_virtual_terminal()
 {
     HANDLE console_handle = INVALID_HANDLE_VALUE;
     DWORD console_mode = 0;
@@ -164,7 +170,7 @@ void Logger::enable_virtual_terminal()
     }
 }
 
-std::string Logger::build_timestamp() const
+inline std::string Logger::build_timestamp() const
 {
     std::time_t now_time = 0;
     std::tm local_tm{};
@@ -192,7 +198,7 @@ std::string Logger::build_timestamp() const
     return time_stream.str();
 }
 
-std::string Logger::level_to_tag(LogLevel level) const
+inline std::string Logger::level_to_tag(LogLevel level) const
 {
     // Map enum category to its fixed-width label
     if (level == LogLevel::INFO)
@@ -219,7 +225,7 @@ std::string Logger::level_to_tag(LogLevel level) const
     return LOG_TAG_INFO;
 }
 
-void Logger::forward_to_db(const std::string& timestamp, const std::string& tag, const std::string& message)
+inline void Logger::forward_to_db(const std::string& timestamp, const std::string& tag, const std::string& message)
 {
     // Invoke registered DB sink if present; otherwise no-op for now
     if (m_dbCallback)
@@ -228,7 +234,7 @@ void Logger::forward_to_db(const std::string& timestamp, const std::string& tag,
     }
 }
 
-void Logger::print_raw(const std::string& text, bool add_newline)
+inline void Logger::print_raw(const std::string& text, bool add_newline)
 {
     std::lock_guard<std::mutex> lock(m_logMutex);
 
@@ -243,7 +249,7 @@ void Logger::print_raw(const std::string& text, bool add_newline)
     }
 }
 
-void Logger::log(LogLevel level, const std::string& message)
+inline void Logger::log(LogLevel level, const std::string& message)
 {
     std::lock_guard<std::mutex> lock(m_logMutex);
     std::string timestamp = "";
@@ -281,7 +287,7 @@ void Logger::log(LogLevel level, const std::string& message)
     }
 }
 
-void Logger::log_and_end_chat(LogLevel level, const std::string& message)
+inline void Logger::log_and_end_chat(LogLevel level, const std::string& message)
 {
     std::lock_guard<std::mutex> lock(m_logMutex);
     std::string timestamp = "";
@@ -315,7 +321,7 @@ void Logger::log_and_end_chat(LogLevel level, const std::string& message)
     forward_to_db(timestamp, tag, message);
 }
 
-void Logger::log_chat_sent(const std::string& message)
+inline void Logger::log_chat_sent(const std::string& message)
 {
     std::lock_guard<std::mutex> lock(m_logMutex);
     std::string timestamp = "";
@@ -333,9 +339,6 @@ void Logger::log_chat_sent(const std::string& message)
     // Print confirmed sent message on its own dedicated line
     std::cout << "[" << timestamp << "][" << LOG_TAG_SENT << "]: " << message << std::endl;
 
-    // Forward sent message to future DB hook if connected
-    forward_to_db(timestamp, LOG_TAG_SENT, message);
-
     // Print fresh typing prompt below the sent message
     if (m_chatActive)
     {
@@ -344,7 +347,7 @@ void Logger::log_chat_sent(const std::string& message)
     }
 }
 
-void Logger::log_chat_received(const std::string& peer_name, const std::string& message)
+inline void Logger::log_chat_received(const std::string& peer_name, const std::string& message)
 {
     std::lock_guard<std::mutex> lock(m_logMutex);
     std::string timestamp = "";
@@ -361,7 +364,6 @@ void Logger::log_chat_received(const std::string& peer_name, const std::string& 
 
     // Print the peer's message cleanly and record to DB hook
     std::cout << "[" << timestamp << "][" << peer_name << "]: " << message << std::endl;
-    forward_to_db(timestamp, peer_name, message);
 
     // Restore the typing prompt and exact unsent characters at the bottom
     if (m_chatActive)
@@ -371,7 +373,7 @@ void Logger::log_chat_received(const std::string& peer_name, const std::string& 
     }
 }
 
-void Logger::show_input_prompt()
+inline void Logger::show_input_prompt()
 {
     std::lock_guard<std::mutex> lock(m_logMutex);
 
@@ -383,7 +385,7 @@ void Logger::show_input_prompt()
     }
 }
 
-void Logger::append_typing_char(char ch)
+inline void Logger::append_typing_char(char ch)
 {
     std::lock_guard<std::mutex> lock(m_logMutex);
 
@@ -392,7 +394,7 @@ void Logger::append_typing_char(char ch)
     std::cout << ch << std::flush;
 }
 
-void Logger::backspace_typing_char()
+inline void Logger::backspace_typing_char()
 {
     std::lock_guard<std::mutex> lock(m_logMutex);
 
@@ -404,7 +406,7 @@ void Logger::backspace_typing_char()
     }
 }
 
-bool Logger::submit_typing_line(std::string& out_line)
+inline bool Logger::submit_typing_line(std::string& out_line)
 {
     std::lock_guard<std::mutex> lock(m_logMutex);
 
@@ -425,5 +427,18 @@ bool Logger::submit_typing_line(std::string& out_line)
     }
 
     return true;
+}
+
+inline std::string Logger::current_timestamp()
+{
+    return Logger::get().build_timestamp();
+}
+
+inline void Logger::print_history_line(const std::string& timestamp, const std::string& sender_label, const std::string& content)
+{
+    std::lock_guard<std::mutex> lock(m_logMutex);
+
+    // Print stored message using its original DB timestamp without forwarding back to DB
+    std::cout << "[" << timestamp << "][" << sender_label << "]: " << content << std::endl;
 }
 

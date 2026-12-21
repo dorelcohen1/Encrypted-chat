@@ -1,6 +1,5 @@
 #include <iostream>
 #include <thread>
-#include "logger.hpp"
 #include <conio.h>
 #include <atomic> // Added for thread-safe flags
 #include <limits> // added for std::numeric_limits and Minimum and maximum values
@@ -8,6 +7,7 @@
 #include "aes256.hpp"
 #include "aes256_gcm.hpp"
 #include "crypto_cng.hpp"
+#include "database.hpp"
 
 // atomic is used here to ensure that the 'running' flag can be safely read and written by multiple threads without data races.
 std::atomic<bool> running{ false }; // Changed to atomic
@@ -15,6 +15,7 @@ std::atomic<bool> running{ false }; // Changed to atomic
 void message_listener(Connection& conn)
 {
     std::string msg = "";
+    std::string timestamp = "";
 
     while (running)
     {
@@ -34,9 +35,11 @@ void message_listener(Connection& conn)
             break;
         }
 
-        // Display non-empty received messages with local timestamp
+        // Save received message to DB linked by peer public key and print it
         if (!msg.empty())
         {
+            timestamp = Logger::current_timestamp();
+            Database::get().save_message(conn.get_peer_public_key(), MSG_DIRECTION_RECEIVED, msg, timestamp);
             Logger::get().log_chat_received(conn.get_peer_display_name(), msg);
         }
     }
@@ -291,6 +294,250 @@ bool read_chat_line(std::string& out_line)
     return false;
 }
 
+// Validates that a username contains only safe filename characters
+bool is_valid_username(const std::string& username)
+{
+    std::size_t i = 0;
+    std::string allowed = VALID_USERNAME_CHARS;
+
+    if (username.length() < MIN_USERNAME_LENGTH || username.length() > MAX_USERNAME_LENGTH)
+    {
+        return false;
+    }
+
+    for (i = 0; i < username.length(); ++i)
+    {
+        if (allowed.find(username[i]) == std::string::npos)
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// Scans the working directory for existing *.db user profile files
+std::vector<std::string> list_existing_users()
+{
+    std::vector<std::string> users;
+    WIN32_FIND_DATAA find_data{};
+    HANDLE find_handle = INVALID_HANDLE_VALUE;
+    std::string filename = "";
+
+    find_handle = FindFirstFileA(DB_SEARCH_PATTERN, &find_data);
+    if (find_handle == INVALID_HANDLE_VALUE)
+    {
+        return users;
+    }
+
+    // Extract username by stripping the trailing ".db" extension
+    do
+    {
+        filename = find_data.cFileName;
+        if (filename.length() > DB_FILE_EXT_LEN)
+        {
+            users.push_back(filename.substr(0, filename.length() - DB_FILE_EXT_LEN));
+        }
+    } while (FindNextFileA(find_handle, &find_data) != 0);
+
+    FindClose(find_handle);
+    return users;
+}
+
+// Checks whether a database file already exists on disk
+bool user_db_exists(const std::string& db_path)
+{
+    DWORD attrs = GetFileAttributesA(db_path.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES;
+}
+
+// Opens user DB, hooks Logger, and loads or initializes permanent identity + contacts
+bool open_user_profile(const std::string& username, bool is_new_user)
+{
+    std::string db_path = username + DB_FILE_EXT;
+    DbIdentityRecord id_rec;
+    CryptoBytes pub_key;
+    CryptoBytes priv_key;
+    std::vector<DbContactRecord> db_contacts;
+    std::vector<Contact> ram_contacts;
+    Contact ram_entry;
+    std::size_t i = 0;
+
+    if (!Database::get().open(db_path))
+    {
+        return false;
+    }
+
+    // Hook Logger system/network/crypto events into system_logs table
+    Logger::get().set_db_callback([](const std::string& ts, const std::string& tag, const std::string& message)
+        {
+            Database::get().save_system_log(ts, tag, message);
+        });
+
+    // Load existing identity or create and persist one on first launch
+    if (Database::get().load_local_identity(id_rec))
+    {
+        ContactBook::get().set_local_identity(id_rec.public_key, id_rec.private_key);
+        Logger::get().log(LogLevel::CRYPTO, "Signed in as " + username + " (" + ContactBook::get().get_display_name(id_rec.public_key) + ")");
+    }
+    else
+    {
+        if (!CryptoCNG::generate_identity_keypair(pub_key, priv_key))
+        {
+            Logger::get().log(LogLevel::ERR, "Failed to generate permanent user identity.");
+            return false;
+        }
+
+        id_rec.public_key = pub_key;
+        id_rec.private_key = priv_key;
+        id_rec.display_name = username;
+        id_rec.created_at = Logger::current_timestamp();
+
+        Database::get().save_local_identity(id_rec);
+        ContactBook::get().set_local_identity(pub_key, priv_key);
+
+        if (is_new_user)
+        {
+            Logger::get().log(LogLevel::CRYPTO, "Created new user '" + username + "' (" + ContactBook::get().get_display_name(pub_key) + ")");
+        }
+    }
+
+    // Load all saved contacts from SQLite into RAM ContactBook
+    if (Database::get().load_all_contacts(db_contacts))
+    {
+        ram_contacts.reserve(db_contacts.size());
+        for (i = 0; i < db_contacts.size(); ++i)
+        {
+            ram_entry.public_key = db_contacts[i].public_key;
+            ram_entry.name = db_contacts[i].name;
+            ram_entry.is_saved = db_contacts[i].is_saved;
+            ram_entry.last_ip = db_contacts[i].last_ip;
+            ram_entry.last_port = db_contacts[i].last_port;
+            ram_entry.last_seen = db_contacts[i].last_seen;
+            ram_contacts.push_back(ram_entry);
+        }
+
+        ContactBook::get().load_contacts(ram_contacts);
+        Logger::get().log(LogLevel::INFO, "Loaded " + std::to_string(ram_contacts.size()) + " contact(s) from database.");
+    }
+
+    return true;
+}
+
+// Handles startup Sign In vs Create New User selection
+bool prompt_user_auth()
+{
+    int auth_choice = 0;
+    int user_index = 0;
+    std::size_t i = 0;
+    std::vector<std::string> users;
+    std::string username = "";
+    bool authenticated = false;
+
+    while (!authenticated)
+    {
+        Logger::get().print_raw("\n--- USER PROFILE ---", true);
+        Logger::get().print_raw(std::to_string(AUTH_MENU_SIGN_IN) + ". Sign In", true);
+        Logger::get().print_raw(std::to_string(AUTH_MENU_NEW_USER) + ". Create New User", true);
+        Logger::get().print_raw(std::to_string(AUTH_MENU_EXIT) + ". Exit", true);
+        Logger::get().print_raw("Choice: ");
+
+        if (!read_int_safely(auth_choice))
+        {
+            Logger::get().log(LogLevel::ERR, "Invalid choice. Please enter a number.");
+            continue;
+        }
+
+        if (auth_choice == AUTH_MENU_EXIT)
+        {
+            return false;
+        }
+        else if (auth_choice == AUTH_MENU_SIGN_IN)
+        {
+            users = list_existing_users();
+            if (users.empty())
+            {
+                Logger::get().log(LogLevel::WARN, "No existing user databases found. Please create a new user.");
+                continue;
+            }
+
+            Logger::get().print_raw("\nSelect User:", true);
+            for (i = 0; i < users.size(); ++i)
+            {
+                Logger::get().print_raw(std::to_string(i + 1) + ". " + users[i], true);
+            }
+
+            Logger::get().print_raw("User number: ");
+            if (!read_int_safely(user_index) || user_index < 1 || static_cast<std::size_t>(user_index) > users.size())
+            {
+                Logger::get().log(LogLevel::ERR, "Invalid user selection.");
+                continue;
+            }
+
+            if (open_user_profile(users[static_cast<std::size_t>(user_index - 1)], false))
+            {
+                authenticated = true;
+            }
+        }
+        else if (auth_choice == AUTH_MENU_NEW_USER)
+        {
+            Logger::get().print_raw("Enter new username (letters, digits, _, -): ");
+            std::getline(std::cin, username);
+
+            if (!is_valid_username(username))
+            {
+                Logger::get().log(LogLevel::ERR, "Invalid username. Use 1-32 letters, digits, '_' or '-'.");
+                continue;
+            }
+
+            if (user_db_exists(username + DB_FILE_EXT))
+            {
+                Logger::get().log(LogLevel::WARN, "User '" + username + "' already exists. Choose Sign In or a different name.");
+                continue;
+            }
+
+            if (open_user_profile(username, true))
+            {
+                authenticated = true;
+            }
+        }
+        else
+        {
+            Logger::get().log(LogLevel::ERR, "Invalid choice.");
+        }
+    }
+
+    return true;
+}
+
+// Loads and prints saved chat history for the connected peer in chronological order
+void display_peer_chat_history(const Connection& conn)
+{
+    std::vector<DbMessageRecord> history;
+    std::string peer_label = conn.get_peer_display_name();
+    std::string sender_label = "";
+    std::size_t i = 0;
+
+    if (!Database::get().get_recent_messages(conn.get_peer_public_key(), DEFAULT_HISTORY_LOAD_LIMIT, history))
+    {
+        return;
+    }
+
+    if (history.empty())
+    {
+        return;
+    }
+
+    Logger::get().print_raw("--- Previous Chat History ---", true);
+    for (i = 0; i < history.size(); ++i)
+    {
+        sender_label = (history[i].direction == MSG_DIRECTION_SENT) ? LOG_TAG_SENT : peer_label;
+        Logger::get().print_history_line(history[i].timestamp, sender_label, history[i].content);
+    }
+
+    Logger::get().print_raw("--- Live Chat ---", true);
+}
+
 int main()
 {
 	// before entering the main menu, run a self-test of the AES-256 implementation to ensure correctness
@@ -325,10 +572,26 @@ int main()
         Logger::get().log(LogLevel::ERR, "CryptoCNG self-test FAILED!");
         return 1;
     }
+	if (Database::run_self_test())
+	{
+		Logger::get().log(LogLevel::INFO, "Database self-test PASSED!");
+	}
+	else
+	{
+		Logger::get().log(LogLevel::ERR, "Database self-test FAILED!");
+		return 1;
+	}
 
     std::cout << "\n";
 
-    while (true) // Infinite loop to allow returning to menu
+    if (!prompt_user_auth())
+    {
+        return 0;
+    }
+
+    bool exit_app = false;
+
+    while (!exit_app) // Infinite loop to allow returning to menu
     {
         Connection conn;
         int choice = 0;
@@ -380,7 +643,8 @@ int main()
         }
 
         running = true;
-        Logger::get().log(LogLevel::INFO, "Secure link established with " + conn.get_peer_display_name() + "! (type 'menu' to go back)");
+        Logger::get().log(LogLevel::INFO, "Secure link established with " + conn.get_peer_display_name() + "! (type '/help' for commands)");
+        display_peer_chat_history(conn);
         Logger::get().set_chat_active(true);
 
         std::thread listener(message_listener, std::ref(conn));
@@ -398,18 +662,50 @@ int main()
                 break;
             }
 
-            if (input == "menu" || input == "exit")
+            // Handle all slash commands starting with '/'
+            if (!input.empty() && input[0] == CHAT_COMMAND_PREFIX)
             {
-                Logger::get().set_chat_active(false);
-                running = false;
-
-                if (!conn.stop())
+                if (input == CMD_MENU)
                 {
-                    Logger::get().log(LogLevel::ERR, "Failed to stop connection.");
-                    return 1;
+                    Logger::get().set_chat_active(false);
+                    running = false;
+                    conn.stop();
+                    break;
                 }
+                else if (input == CMD_EXIT)
+                {
+                    Logger::get().set_chat_active(false);
+                    running = false;
+                    exit_app = true;
+                    conn.stop();
+                    break;
+                }
+                else if (input == CMD_HELP)
+                {
+                    Logger::get().log(LogLevel::INFO, "Commands: /name <nickname> | /menu | /exit | /help");
+                    continue;
+                }
+                else if (input.rfind(CMD_NAME_PREFIX, 0) == 0)
+                {
+                    std::string new_name = input.substr(CMD_NAME_PREFIX_LEN);
+                    if (new_name.empty())
+                    {
+                        Logger::get().log(LogLevel::WARN, "Usage: /name <nickname>");
+                    }
+                    else
+                    {
+                        ContactBook::get().set_contact_name(conn.get_peer_public_key(), new_name, true);
+                        Database::get().set_contact_name(conn.get_peer_public_key(), new_name, true);
+                        Logger::get().log(LogLevel::INFO, "Peer saved as: " + new_name);
+                    }
 
-                break;
+                    continue;
+                }
+                else
+                {
+                    Logger::get().log(LogLevel::WARN, "Unknown command. Type /help for available commands.");
+                    continue;
+                }
             }
 
             if (!input.empty())
@@ -421,7 +717,8 @@ int main()
                     break;
                 }
 
-                // Log confirmed sent message in place of the typing prompt
+                // Persist outgoing message to SQLite and display it
+                Database::get().save_message(conn.get_peer_public_key(), MSG_DIRECTION_SENT, input, Logger::current_timestamp());
                 Logger::get().log_chat_sent(input);
             }
         }
@@ -435,5 +732,7 @@ int main()
         Logger::get().log(LogLevel::INFO, "Returning to Main Menu...");
     }
 
+    Logger::get().set_db_callback(nullptr);
+    Database::get().close();
     return 0;
 }

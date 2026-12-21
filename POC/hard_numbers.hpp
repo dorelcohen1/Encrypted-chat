@@ -148,3 +148,37 @@ constexpr std::size_t GCM_HEX_OVERHEAD = (GCM_IV_SIZE + GCM_TAG_SIZE) * 2; // He
 
 // Expected hex length of an AES-256-GCM encrypted AUTH/ID handshake payload (IV + Ciphertext + Tag)
 constexpr std::size_t AUTH_GCM_HEX_LEN = AUTH_PAYLOAD_HEX_LEN + GCM_HEX_OVERHEAD; 
+
+// -- SQLite Database Configuration & Schema Constants -- //
+
+constexpr const char* DEFAULT_DB_PATH = "chat.db";             // Default local SQLite database file
+constexpr const char* TEST_MEMORY_DB_PATH = ":memory:";        // In-memory SQLite path used for self-tests
+constexpr int DB_IDENTITY_ROW_ID = 1;                          // Fixed row ID for the single local_identity record
+constexpr int MSG_DIRECTION_SENT = 0;                          // Message direction flag: outgoing from local user
+constexpr int MSG_DIRECTION_RECEIVED = 1;                      // Message direction flag: incoming from peer
+constexpr std::size_t DEFAULT_HISTORY_LOAD_LIMIT = 20;         // Default number of recent messages loaded per chat
+constexpr int SQL_FIRST_PARAM = 1;                             // SQLite parameter binding is 1-based
+constexpr int SQL_FIRST_COL = 0;                               // SQLite result column indexing is 0-based
+constexpr int DB_HALF_DIVISOR = 2;                             // Divisor for in-place chronological message reversal
+
+// -- User Profile & Slash Command Constants -- //
+
+constexpr const char* DB_FILE_EXT = ".db";                     // File extension for per-user SQLite databases
+constexpr std::size_t DB_FILE_EXT_LEN = 3;                     // Length of ".db" extension
+constexpr const char* DB_SEARCH_PATTERN = "*.db";              // Windows file search wildcard for user DBs
+
+constexpr int AUTH_MENU_SIGN_IN = 1;                           // Startup menu option to sign into an existing DB user
+constexpr int AUTH_MENU_NEW_USER = 2;                          // Startup menu option to create a new DB user
+constexpr int AUTH_MENU_EXIT = 3;                              // Startup menu option to exit before signing in
+
+constexpr std::size_t MIN_USERNAME_LENGTH = 1;                 // Minimum length of a user profile name
+constexpr std::size_t MAX_USERNAME_LENGTH = 32;                // Maximum length of a user profile name
+constexpr const char* VALID_USERNAME_CHARS =                   // Safe filename characters allowed in usernames
+"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+
+constexpr char CHAT_COMMAND_PREFIX = '/';                      // Prefix identifying all chat commands
+constexpr const char* CMD_HELP = "/help";                      // Command to print available chat commands
+constexpr const char* CMD_MENU = "/menu";                      // Command to return to Host/Connect menu
+constexpr const char* CMD_EXIT = "/exit";                      // Command to disconnect and exit application
+constexpr const char* CMD_NAME_PREFIX = "/name ";              // Command prefix to assign a nickname to current peer
+constexpr std::size_t CMD_NAME_PREFIX_LEN = 6;                 // Length of "/name "

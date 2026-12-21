@@ -7,6 +7,7 @@
 #include "p2p.hpp"
 #include "hard_numbers.hpp"
 #include "logger.hpp"
+#include "database.hpp"
 
 class Connection
 {
@@ -38,6 +39,9 @@ public:
 
     // Returns the verified peer's saved name or short key label
     std::string get_peer_display_name() const;
+
+    // Returns the verified peer's raw public key bytes
+    KeyBytes get_peer_public_key() const;
 
 private:
     std::unique_ptr<network> m_net;
@@ -86,6 +90,11 @@ bool Connection::ensure_local_identity()
 std::string Connection::get_peer_display_name() const
 {
     return ContactBook::get().get_display_name(m_peerPublicKey);
+}
+
+KeyBytes Connection::get_peer_public_key() const
+{
+    return m_peerPublicKey;
 }
 
 // --role-based establishment methods-- //
@@ -393,8 +402,26 @@ bool Connection::handle_handshake(bool is_host)
     }
 
     // Register verified peer in ContactBook and load the shared 256-bit session key
+    // Record verified peer in RAM ContactBook and SQLite database
+    std::string peer_ip = m_net->get_peer_ip();
+    int peer_port = m_net->get_port();
+    std::string now_ts = Logger::current_timestamp();
+    DbContactRecord db_peer;
+
     m_peerPublicKey = peer_id_pub;
-    ContactBook::get().add_or_update_contact(m_peerPublicKey);
+    ContactBook::get().add_or_update_contact(m_peerPublicKey, "", false, peer_ip, peer_port, now_ts);
+
+    if (Database::get().is_open())
+    {
+        db_peer.public_key = m_peerPublicKey;
+        db_peer.name = "";
+        db_peer.is_saved = false;
+        db_peer.last_ip = peer_ip;
+        db_peer.last_port = peer_port;
+        db_peer.last_seen = now_ts;
+        Database::get().upsert_contact(db_peer);
+    }
+
     m_crypto = std::make_unique<Encryption>(chat_key_arr);
 
     Logger::get().log(LogLevel::CRYPTO, "Mutual identity verified with " + ContactBook::get().get_display_name(m_peerPublicKey) + ". Chat key synchronized!");

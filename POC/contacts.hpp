@@ -14,7 +14,7 @@
 // Raw byte container for asymmetric public and private keys
 using KeyBytes = std::vector<uint8_t>;
 
-// Represents a single peer stored in RAM
+// Represents a single peer stored in RAM (1-to-1 with DB contacts table)
 struct Contact
 {
     Contact();
@@ -22,6 +22,9 @@ struct Contact
     KeyBytes public_key;
     std::string name;
     bool is_saved;
+    std::string last_ip;
+    int last_port;
+    std::string last_seen;
 };
 
 // Represents the local user's own permanent (per-run) identity key pair
@@ -60,8 +63,8 @@ public:
     // Clears the local user's identity from RAM
     void clear_local_identity();
 
-    // Adds a new peer or updates an existing peer without overwriting saved names
-    bool add_or_update_contact(const KeyBytes& public_key, const std::string& name = "", bool is_saved = false);
+    // Adds a new peer or updates existing fields without overwriting saved names
+    bool add_or_update_contact(const KeyBytes& public_key, const std::string& name = "", bool is_saved = false, const std::string& last_ip = "", int last_port = 0, const std::string& last_seen = "");
 
     // Assigns or updates a contact's nickname and marks saved state
     bool set_contact_name(const KeyBytes& public_key, const std::string& name, bool mark_saved = true);
@@ -103,7 +106,7 @@ private:
 
 // --struct and singleton constructor implementations-- //
 
-Contact::Contact() : public_key(), name(""), is_saved(false)
+Contact::Contact() : public_key(), name(""), is_saved(false), last_ip(""), last_port(0), last_seen("")
 {
     // Initialize empty unsaved contact record
 }
@@ -174,7 +177,7 @@ void ContactBook::clear_local_identity()
 
 // --peer contact management methods-- //
 
-bool ContactBook::add_or_update_contact(const KeyBytes& public_key, const std::string& name, bool is_saved)
+bool ContactBook::add_or_update_contact(const KeyBytes& public_key, const std::string& name, bool is_saved, const std::string& last_ip, int last_port, const std::string& last_seen)
 {
     std::lock_guard<std::mutex> lock(m_contactsMutex);
     std::map<KeyBytes, Contact>::iterator it;
@@ -195,6 +198,9 @@ bool ContactBook::add_or_update_contact(const KeyBytes& public_key, const std::s
         entry.public_key = public_key;
         entry.name = name;
         entry.is_saved = is_saved;
+        entry.last_ip = last_ip;
+        entry.last_port = last_port;
+        entry.last_seen = last_seen;
         m_contacts[public_key] = entry;
         return true;
     }
@@ -209,6 +215,22 @@ bool ContactBook::add_or_update_contact(const KeyBytes& public_key, const std::s
     if (is_saved)
     {
         it->second.is_saved = true;
+    }
+
+    // Update network endpoint and last_seen metadata when provided
+    if (!last_ip.empty())
+    {
+        it->second.last_ip = last_ip;
+    }
+
+    if (last_port > 0)
+    {
+        it->second.last_port = last_port;
+    }
+
+    if (!last_seen.empty())
+    {
+        it->second.last_seen = last_seen;
     }
 
     return true;

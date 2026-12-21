@@ -145,18 +145,23 @@
   <ItemGroup>
     <ClCompile Include="POC\aes256.cpp" />
     <ClCompile Include="POC\aes256_gcm.cpp" />
+    <ClCompile Include="POC\database.cpp" />
     <ClCompile Include="POC\main.cpp" />
+    <ClCompile Include="POC\sqlite3.c" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="database.hpp" />
     <ClInclude Include="POC\aes256.hpp" />
     <ClInclude Include="POC\aes256_gcm.hpp" />
     <ClInclude Include="POC\connection.hpp" />
     <ClInclude Include="POC\contacts.hpp" />
     <ClInclude Include="POC\crypto_cng.hpp" />
+    <ClInclude Include="POC\database.hpp" />
     <ClInclude Include="POC\encryption.hpp" />
     <ClInclude Include="POC\hard_numbers.hpp" />
     <ClInclude Include="POC\logger.hpp" />
     <ClInclude Include="POC\p2p.hpp" />
+    <ClInclude Include="POC\sqlite3.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

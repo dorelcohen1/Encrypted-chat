@@ -21,6 +21,10 @@ public:
 
     bool disconnect();
 
+    std::string get_peer_ip() const;
+
+    int get_port() const;
+
 private:
 
     int port = PORT; // Use the constant from hard_numbers.hpp
@@ -189,3 +193,27 @@ bool network::disconnect()
         return false;
     }
 }
+
+std::string network::get_peer_ip() const
+{
+    try
+    {
+        // Query active remote socket IP when connected
+        if (session_socket_ && session_socket_->is_open())
+        {
+            return session_socket_->remote_endpoint().address().to_string();
+        }
+    }
+    catch (std::exception&)
+    {
+        // Fall back to configured IP if socket is closing
+    }
+
+    return ip_address;
+}
+
+int network::get_port() const
+{
+    return port;
+}
+
