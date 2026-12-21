@@ -5,6 +5,7 @@
 #include <atomic> // Added for thread-safe flags
 #include <limits> // added for std::numeric_limits and Minimum and maximum values
 #include "connection.hpp"
+#include "aes256.hpp"
 
 // atomic is used here to ensure that the 'running' flag can be safely read and written by multiple threads without data races.
 std::atomic<bool> running{ false }; // Changed to atomic
@@ -290,6 +291,19 @@ bool read_chat_line(std::string& out_line)
 
 int main()
 {
+	// before entering the main menu, run a self-test of the AES-256 implementation to ensure correctness
+	// this test is the NIST FIPS 197 Appendix C.3 test vectors for AES-256, which are known to be correct and made by the NIST organization
+	// for the USA government, so if this test fails, it means the AES-256 implementation is broken and should not be used for secure communication
+    if (Aes256::run_fips197_self_test())
+    {
+        Logger::get().log(LogLevel::CRYPTO, "AES-256 FIPS 197 self-test PASSED!");
+    }
+    else
+    {
+        Logger::get().log(LogLevel::ERR, "AES-256 FIPS 197 self-test FAILED!");
+		return 1;
+    }
+
     while (true) // Infinite loop to allow returning to menu
     {
         Connection conn;

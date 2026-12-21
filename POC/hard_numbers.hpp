@@ -97,3 +97,38 @@ constexpr std::size_t AUTH_PAYLOAD_HEX_LEN = AUTH_PAYLOAD_RAW_LEN * 2;
 
 constexpr const char* KDF_LABEL_HANDSHAKE = "HS";
 constexpr const char* KDF_LABEL_CHAT = "CHAT";
+
+// -- AES-256 Core Block Cipher Constants (FIPS 197) -- //
+
+constexpr std::size_t AES_BLOCK_SIZE = 16;                 // AES block size in bytes (128 bits)
+constexpr std::size_t AES_NUM_ROUNDS = 14;                 // Number of encryption rounds for AES-256
+constexpr std::size_t AES_ROUND_KEY_COUNT = 15;            // Total round keys (Round 0..14)
+constexpr std::size_t AES_EXPANDED_KEY_SIZE = 240;         // Expanded key schedule size in bytes (15 * 16)
+constexpr std::size_t AES_SBOX_SIZE = 256;                 // Number of entries in the AES S-Box
+constexpr std::size_t AES_WORD_SIZE = 4;                   // Bytes per 32-bit key word
+constexpr std::size_t AES_COL_STRIDE = 4;                  // State matrix row/column dimension (4x4)
+constexpr std::size_t AES_HALF_KEY_SIZE = 16;              // Offset inside 32-byte key period for SubWord-only rule
+constexpr std::size_t BITS_PER_BYTE = 8;                   // Bit width of a single byte
+
+constexpr uint8_t AES_GF_HIGH_BIT = 0x80;                  // High-bit mask for GF(2^8) reduction
+constexpr uint8_t AES_GF_REDUCTION = 0x1B;                 // Rijndael irreducible polynomial low byte (x^8+x^4+x^3+x+1)
+constexpr uint8_t AES_AFFINE_CONST = 0x63;                 // Rijndael S-Box affine constant
+constexpr uint8_t AES_GF_INV_POWER = 254;                  // Exponent (2^8 - 2) for multiplicative inverse in GF(2^8)
+constexpr uint8_t AES_RCON_INITIAL = 0x01;                 // Initial round constant for key expansion
+
+constexpr uint8_t AES_AFFINE_SHIFT_1 = 1;                  // Bit-rotation offsets for S-Box affine transform
+constexpr uint8_t AES_AFFINE_SHIFT_2 = 2;
+constexpr uint8_t AES_AFFINE_SHIFT_3 = 3;
+constexpr uint8_t AES_AFFINE_SHIFT_4 = 4;
+
+constexpr uint8_t AES_MC_MUL_2 = 0x02;                     // MixColumns GF(2^8) matrix coefficients
+constexpr uint8_t AES_MC_MUL_3 = 0x03;
+constexpr uint8_t AES_INV_MC_MUL_9 = 0x09;                 // InvMixColumns GF(2^8) matrix coefficients
+constexpr uint8_t AES_INV_MC_MUL_11 = 0x0B;
+constexpr uint8_t AES_INV_MC_MUL_13 = 0x0D;
+constexpr uint8_t AES_INV_MC_MUL_14 = 0x0E;
+
+constexpr std::size_t AES_COL_ROW_0 = 0;                   // Byte offsets within a 4-byte state column
+constexpr std::size_t AES_COL_ROW_1 = 1;
+constexpr std::size_t AES_COL_ROW_2 = 2;
+constexpr std::size_t AES_COL_ROW_3 = 3;

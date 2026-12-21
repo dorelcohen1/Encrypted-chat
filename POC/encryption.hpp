@@ -1,3 +1,9 @@
+//! this is urgent and important as soon as posibal burn everything in this file and replace it with what is in aes256 implmentation file
+//! also test to see if the output is standart using a few test runs and compering it online to working implmentations and site results 
+
+
+
+
 // for data structures:
 #include <array>   // this is needed for std::array
 #include <string>  // this header is needed for std::string
