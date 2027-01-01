@@ -152,6 +152,7 @@
   <ItemGroup>
     <ClInclude Include="POC\aes256.hpp" />
     <ClInclude Include="POC\aes256_gcm.hpp" />
+    <ClInclude Include="POC\code.hpp" />
     <ClInclude Include="POC\connection.hpp" />
     <ClInclude Include="POC\contacts.hpp" />
     <ClInclude Include="POC\crypto_cng.hpp" />

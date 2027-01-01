@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "Encrypted_chat_gui": {
+      "commandName": "Project",
+      "workingDirectory": "$(SolutionDir)"
+    }
+  }
+}
