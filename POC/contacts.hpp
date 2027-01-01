@@ -389,3 +389,4 @@ std::string ContactBook::format_unsaved_label(const KeyBytes& public_key) const
 
     return label_stream.str();
 }
+

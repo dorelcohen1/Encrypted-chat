@@ -150,7 +150,6 @@
     <ClCompile Include="POC\sqlite3.c" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="database.hpp" />
     <ClInclude Include="POC\aes256.hpp" />
     <ClInclude Include="POC\aes256_gcm.hpp" />
     <ClInclude Include="POC\connection.hpp" />
