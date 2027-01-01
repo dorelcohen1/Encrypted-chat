@@ -1,7 +1,10 @@
 <Solution>
   <Configurations>
+    <Platform Name="Any CPU" />
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
   <Project Path="Encrypted-chat.vcxproj" Id="fc56d8af-6d64-4799-b809-928c56767fe0" />
+  <Project Path="GUI/EncryptedChatBridge/EncryptedChatBridge.vcxproj" Id="ff9c69d0-e1c7-4cf1-b5d7-cb515819f941" />
+  <Project Path="GUI/Encrypted_chat_gui/Encrypted_chat_gui.csproj" />
 </Solution>
