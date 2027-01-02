@@ -2,67 +2,12 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace Encrypted_chat_gui
 {
-    internal static class ThemeColors
+    internal static class DrawingHelpers
     {
-        public static readonly Color BgPrimary = Color.FromArgb(14, 17, 23);
-        public static readonly Color BgSidebar = Color.FromArgb(20, 24, 33);
-        public static readonly Color BgSurface = Color.FromArgb(26, 32, 44);
-        public static readonly Color BgElevated = Color.FromArgb(34, 42, 58);
-        public static readonly Color BgElevatedHover = Color.FromArgb(46, 58, 80);
-        public static readonly Color BgSelectedToggle = Color.FromArgb(30, 58, 95);
-        public static readonly Color BgInput = Color.FromArgb(18, 22, 30);
-
-        public static readonly Color BorderSubtle = Color.FromArgb(48, 58, 78);
-        public static readonly Color AccentPrimary = Color.FromArgb(37, 99, 235);
-        public static readonly Color AccentPrimaryHover = Color.FromArgb(59, 130, 246);
-        public static readonly Color AccentBorderGlow = Color.FromArgb(96, 165, 250);
-        public static readonly Color AccentSuccess = Color.FromArgb(16, 185, 129);
-        public static readonly Color AccentWarning = Color.FromArgb(245, 158, 11);
-        public static readonly Color AccentDanger = Color.FromArgb(185, 28, 28);
-        public static readonly Color AccentDangerHover = Color.FromArgb(220, 38, 38);
-
-        public static readonly Color TextPrimary = Color.FromArgb(241, 245, 249);
-        public static readonly Color TextSecondary = Color.FromArgb(148, 163, 184);
-        public static readonly Color TextSent = Color.FromArgb(96, 165, 250);
-        public static readonly Color TextPeer = Color.FromArgb(52, 211, 153);
-    }
-
-    internal static class ModernTheme
-    {
-        private const int DwmUseImmersiveDarkMode = 20;
-
-        [DllImport("dwmapi.dll")]
-        private static extern int DwmSetWindowAttribute(
-            IntPtr hwnd,
-            int attr,
-            ref int attrValue,
-            int attrSize);
-
-        public static void ApplyDarkTitleBar(Form form)
-        {
-            form.HandleCreated += (sender, e) =>
-            {
-                try
-                {
-                    int useDark = 1;
-                    DwmSetWindowAttribute(
-                        form.Handle,
-                        DwmUseImmersiveDarkMode,
-                        ref useDark,
-                        sizeof(int));
-                }
-                catch
-                {
-                    // Ignore on older OS versions
-                }
-            };
-        }
-
         public static GraphicsPath CreateRoundedPath(RectangleF bounds, float radius)
         {
             GraphicsPath path = new GraphicsPath();
@@ -113,8 +58,9 @@ namespace Encrypted_chat_gui
     internal class RoundedPanel : Panel
     {
         public int CornerRadius { get; set; } = 14;
-        public Color FillColor { get; set; } = ThemeColors.BgSurface;
-        public Color BorderColor { get; set; } = ThemeColors.BorderSubtle;
+        public PanelRole Role { get; set; } = PanelRole.Surface;
+        public Color FillColor { get; set; } = ThemeManager.Current.BgSurface;
+        public Color BorderColor { get; set; } = ThemeManager.Current.BorderSubtle;
         public float BorderThickness { get; set; } = 1.2f;
 
         public RoundedPanel()
@@ -137,7 +83,7 @@ namespace Encrypted_chat_gui
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             RectangleF rect = new RectangleF(1.0f, 1.0f, Width - 3.0f, Height - 3.0f);
 
-            using (GraphicsPath path = ModernTheme.CreateRoundedPath(rect, CornerRadius))
+            using (GraphicsPath path = DrawingHelpers.CreateRoundedPath(rect, CornerRadius))
             using (SolidBrush fill = new SolidBrush(FillColor))
             using (Pen border = new Pen(BorderColor, BorderThickness))
             {
@@ -162,11 +108,12 @@ namespace Encrypted_chat_gui
         private bool isPressed = false;
 
         public int CornerRadius { get; set; } = 12;
-        public Color BaseColor { get; set; } = ThemeColors.BgElevated;
-        public Color HoverColor { get; set; } = ThemeColors.BgElevatedHover;
-        public Color BorderColor { get; set; } = ThemeColors.BorderSubtle;
-        public Color HoverBorderColor { get; set; } = ThemeColors.AccentBorderGlow;
+        public ButtonRole Role { get; set; } = ButtonRole.Default;
         public bool IsSelected { get; set; } = false;
+        public Color BaseColor { get; set; } = Color.Empty;
+        public Color HoverColor { get; set; } = Color.Empty;
+        public Color BorderColor { get; set; } = Color.Empty;
+        public Color HoverBorderColor { get; set; } = Color.Empty;
 
         public PopButton()
         {
@@ -181,7 +128,7 @@ namespace Encrypted_chat_gui
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
             BackColor = Color.Transparent;
-            ForeColor = ThemeColors.TextPrimary;
+            ForeColor = ThemeManager.Current.TextPrimary;
             Font = new Font("Segoe UI", 10.0f, FontStyle.Bold);
             Cursor = Cursors.Hand;
 
@@ -245,8 +192,57 @@ namespace Encrypted_chat_gui
 
         protected override void OnPaint(PaintEventArgs pevent)
         {
+            ThemePalette p = ThemeManager.Current;
             pevent.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            pevent.Graphics.Clear(GetEffectiveParentColor(Parent));
+            pevent.Graphics.Clear(GetEffectiveParentColor(Parent, p));
+
+            Color baseCol = p.BgElevated;
+            Color hoverCol = p.BgElevatedHover;
+            Color borderCol = p.BorderSubtle;
+            Color hoverBorderCol = p.AccentBorderGlow;
+            Color textCol = p.TextPrimary;
+
+            if (Role == ButtonRole.Primary)
+            {
+                baseCol = p.AccentPrimary;
+                hoverCol = p.AccentPrimaryHover;
+                borderCol = p.AccentPrimaryHover;
+                hoverBorderCol = p.AccentBorderGlow;
+                textCol = Color.White;
+            }
+            else if (Role == ButtonRole.Danger)
+            {
+                hoverCol = p.AccentDanger;
+                hoverBorderCol = p.AccentDangerHover;
+                if (hoverProgress > 0.4f)
+                {
+                    textCol = Color.White;
+                }
+            }
+            else if (Role == ButtonRole.Toggle && IsSelected)
+            {
+                baseCol = p.BgSelectedToggle;
+                hoverCol = p.AccentPrimary;
+                borderCol = p.AccentPrimaryHover;
+                hoverBorderCol = p.AccentBorderGlow;
+            }
+
+            if (BaseColor != Color.Empty)
+            {
+                baseCol = BaseColor;
+            }
+            if (HoverColor != Color.Empty)
+            {
+                hoverCol = HoverColor;
+            }
+            if (BorderColor != Color.Empty)
+            {
+                borderCol = BorderColor;
+            }
+            if (HoverBorderColor != Color.Empty)
+            {
+                hoverBorderCol = HoverBorderColor;
+            }
 
             float t = hoverProgress;
             float lift = isPressed ? 0.5f : (t * 2.5f);
@@ -258,36 +254,21 @@ namespace Encrypted_chat_gui
                 Math.Max(10.0f, Width - (PopMargin * 2) + (expand * 2.0f)),
                 Math.Max(10.0f, Height - (PopMargin * 2) + (expand * 1.1f)));
 
-            Color effectiveBase = IsSelected ? ThemeColors.BgSelectedToggle : BaseColor;
-            Color effectiveHover = IsSelected ? ThemeColors.AccentPrimary : HoverColor;
-            Color effectiveBorder = IsSelected ? ThemeColors.AccentPrimaryHover : BorderColor;
-
-            Color fill = Enabled
-                ? ModernTheme.LerpColor(effectiveBase, effectiveHover, t)
-                : ThemeColors.BgSurface;
-
-            Color border = Enabled
-                ? ModernTheme.LerpColor(effectiveBorder, HoverBorderColor, t)
-                : ThemeColors.BorderSubtle;
-
-            Color textCol = Enabled ? ForeColor : ThemeColors.TextSecondary;
+            Color fill = Enabled ? DrawingHelpers.LerpColor(baseCol, hoverCol, t) : p.BgSurface;
+            Color border = Enabled ? DrawingHelpers.LerpColor(borderCol, hoverBorderCol, t) : p.BorderSubtle;
+            Color finalText = Enabled ? textCol : p.TextSecondary;
 
             if (Enabled && t > 0.05f && !isPressed)
             {
-                RectangleF shadowRect = new RectangleF(
-                    rect.X,
-                    rect.Y + 3.0f,
-                    rect.Width,
-                    rect.Height);
-
-                using (GraphicsPath shadowPath = ModernTheme.CreateRoundedPath(shadowRect, CornerRadius))
-                using (SolidBrush shadowBrush = new SolidBrush(Color.FromArgb((int)(70 * t), 0, 0, 0)))
+                RectangleF shadowRect = new RectangleF(rect.X, rect.Y + 3.0f, rect.Width, rect.Height);
+                using (GraphicsPath shadowPath = DrawingHelpers.CreateRoundedPath(shadowRect, CornerRadius))
+                using (SolidBrush shadowBrush = new SolidBrush(Color.FromArgb((int)(65 * t), 0, 0, 0)))
                 {
                     pevent.Graphics.FillPath(shadowBrush, shadowPath);
                 }
             }
 
-            using (GraphicsPath path = ModernTheme.CreateRoundedPath(rect, CornerRadius))
+            using (GraphicsPath path = DrawingHelpers.CreateRoundedPath(rect, CornerRadius))
             using (SolidBrush brush = new SolidBrush(fill))
             using (Pen pen = new Pen(border, (t > 0.1f || IsSelected) ? 1.6f : 1.1f))
             {
@@ -300,11 +281,11 @@ namespace Encrypted_chat_gui
                 Text,
                 Font,
                 Rectangle.Round(rect),
-                textCol,
+                finalText,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
 
-        private static Color GetEffectiveParentColor(Control? control)
+        private static Color GetEffectiveParentColor(Control? control, ThemePalette p)
         {
             Control? current = control;
             while (current != null)
@@ -322,7 +303,7 @@ namespace Encrypted_chat_gui
                 current = current.Parent;
             }
 
-            return ThemeColors.BgPrimary;
+            return p.BgPrimary;
         }
 
         protected override void Dispose(bool disposing)
@@ -350,27 +331,28 @@ namespace Encrypted_chat_gui
 
         public RoundedTextBox()
         {
+            Role = PanelRole.Input;
             CornerRadius = 10;
-            FillColor = ThemeColors.BgInput;
-            BorderColor = ThemeColors.BorderSubtle;
+            FillColor = ThemeManager.Current.BgInput;
+            BorderColor = ThemeManager.Current.BorderSubtle;
             Padding = new Padding(12, 8, 12, 8);
 
             InnerBox = new TextBox();
             InnerBox.BorderStyle = BorderStyle.None;
-            InnerBox.BackColor = ThemeColors.BgInput;
-            InnerBox.ForeColor = ThemeColors.TextPrimary;
+            InnerBox.BackColor = ThemeManager.Current.BgInput;
+            InnerBox.ForeColor = ThemeManager.Current.TextPrimary;
             InnerBox.Font = new Font("Segoe UI", 10.5f);
             InnerBox.Dock = DockStyle.Fill;
 
             InnerBox.GotFocus += (sender, e) =>
             {
-                BorderColor = ThemeColors.AccentPrimaryHover;
+                BorderColor = ThemeManager.Current.AccentPrimaryHover;
                 Invalidate();
             };
 
             InnerBox.LostFocus += (sender, e) =>
             {
-                BorderColor = ThemeColors.BorderSubtle;
+                BorderColor = ThemeManager.Current.BorderSubtle;
                 Invalidate();
             };
 

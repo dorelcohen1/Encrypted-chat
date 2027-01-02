@@ -333,6 +333,39 @@ extern "C" __declspec(dllexport) void __cdecl Chat_Disconnect()
     GetConnection().stop();
 }
 
+// -- Per-User Settings Exports (Theme Persistence) -- //
+
+extern "C" __declspec(dllexport) int __cdecl Chat_SetSetting(const wchar_t* key, const wchar_t* value)
+{
+    std::string k = ConvertToUtf8(key);
+    std::string v = ConvertToUtf8(value);
+
+    if (k.empty() || !Database::get().is_open())
+    {
+        return BRIDGE_FAIL;
+    }
+
+    return Database::get().set_setting(k, v) ? BRIDGE_OK : BRIDGE_FAIL;
+}
+
+extern "C" __declspec(dllexport) int __cdecl Chat_GetSetting(const wchar_t* key, wchar_t* outValue, int outSize)
+{
+    std::string k = ConvertToUtf8(key);
+    std::string v = "";
+
+    if (k.empty() || !Database::get().is_open())
+    {
+        return BRIDGE_FAIL;
+    }
+
+    if (!Database::get().get_setting(k, v))
+    {
+        return BRIDGE_FAIL;
+    }
+
+    return ConvertFromUtf8(v, outValue, outSize) ? BRIDGE_OK : BRIDGE_BUFFER_TOO_SMALL;
+}
+
 // Pull in C++ engine implementations directly into the bridge translation unit
 #include "../../POC/aes256.cpp"
 #include "../../POC/aes256_gcm.cpp"

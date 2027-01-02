@@ -157,11 +157,19 @@ bool Database::initialize_schema()
         "message TEXT NOT NULL"
         ");";
 
+    // Table 5: Per-user key/value settings (theme, preferences, etc.)
+    const char* sql_settings =
+        "CREATE TABLE IF NOT EXISTS user_settings ("
+        "key TEXT PRIMARY KEY,"
+        "value TEXT NOT NULL"
+        ");";
+
     return exec_sql_locked(sql_identity, err) &&
         exec_sql_locked(sql_contacts, err) &&
         exec_sql_locked(sql_messages, err) &&
         exec_sql_locked(sql_msg_index, err) &&
-        exec_sql_locked(sql_logs, err);
+        exec_sql_locked(sql_logs, err) &&
+        exec_sql_locked(sql_settings, err);
 }
 
 // --local identity methods-- //
@@ -622,6 +630,74 @@ bool Database::save_system_log(const std::string& timestamp, const std::string& 
     }
 
     return ok;
+}
+
+bool Database::set_setting(const std::string& key, const std::string& value)
+{
+    const char* sql = "INSERT OR REPLACE INTO user_settings (key, value) VALUES (?, ?);";
+    sqlite3_stmt* stmt = nullptr;
+    int param_idx = SQL_FIRST_PARAM;
+    int rc = SQLITE_OK;
+    bool ok = false;
+
+    // Lock DB and persist key/value pair safely
+    std::lock_guard<std::mutex> lock(m_dbMutex);
+    if (m_db == nullptr || key.empty())
+    {
+        return false;
+    }
+
+    rc = sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr);
+    if (rc == SQLITE_OK)
+    {
+        sqlite3_bind_text(stmt, param_idx++, key.c_str(), static_cast<int>(key.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, param_idx++, value.c_str(), static_cast<int>(value.size()), SQLITE_TRANSIENT);
+
+        if (sqlite3_step(stmt) == SQLITE_DONE)
+        {
+            ok = true;
+        }
+    }
+
+    if (stmt != nullptr)
+    {
+        sqlite3_finalize(stmt);
+    }
+
+    return ok;
+}
+
+bool Database::get_setting(const std::string& key, std::string& out_value)
+{
+    const char* sql = "SELECT value FROM user_settings WHERE key = ?;";
+    sqlite3_stmt* stmt = nullptr;
+    int rc = SQLITE_OK;
+    bool found = false;
+
+    out_value = "";
+    std::lock_guard<std::mutex> lock(m_dbMutex);
+    if (m_db == nullptr || key.empty())
+    {
+        return false;
+    }
+
+    rc = sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr);
+    if (rc == SQLITE_OK)
+    {
+        sqlite3_bind_text(stmt, SQL_FIRST_PARAM, key.c_str(), static_cast<int>(key.size()), SQLITE_TRANSIENT);
+        if (sqlite3_step(stmt) == SQLITE_ROW)
+        {
+            out_value = read_text_column(stmt, SQL_FIRST_COL);
+            found = true;
+        }
+    }
+
+    if (stmt != nullptr)
+    {
+        sqlite3_finalize(stmt);
+    }
+
+    return found;
 }
 
 // --internal SQLite helpers-- //

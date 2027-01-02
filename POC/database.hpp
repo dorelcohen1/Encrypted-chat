@@ -95,6 +95,12 @@ public:
     // Saves a diagnostic system log entry without calling back into Logger
     bool save_system_log(const std::string& timestamp, const std::string& level, const std::string& message);
 
+    // Saves a generic per-user setting (e.g. "theme") in user_settings
+    bool set_setting(const std::string& key, const std::string& value);
+
+    // Loads a generic per-user setting; returns false if not set yet
+    bool get_setting(const std::string& key, std::string& out_value);
+
     // Runs an isolated in-memory self-test across all 4 tables
     static bool run_self_test();
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -32,6 +33,7 @@ namespace Encrypted_chat_gui
         private const string CmdExit = "/exit";
         private const string CmdHelp = "/help";
         private const string CmdNamePrefix = "/name ";
+        private const string ThemeSettingKey = "theme";
 
         // -- P/Invoke Bridge Declarations -- //
 
@@ -96,8 +98,28 @@ namespace Encrypted_chat_gui
         [DllImport("EncryptedChatBridge.dll", EntryPoint = "Chat_Disconnect", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         private static extern void Chat_Disconnect();
 
+        [DllImport("EncryptedChatBridge.dll", EntryPoint = "Chat_SetSetting", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int Chat_SetSetting(string key, string value);
+
+        [DllImport("EncryptedChatBridge.dll", EntryPoint = "Chat_GetSetting", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int Chat_GetSetting(string key, StringBuilder outValue, int outSize);
+
+        // -- Chat Display Record (Used to Re-Color Messages on Theme Switch) -- //
+
+        private sealed class ChatDisplayEntry
+        {
+            public bool IsRawHeading { get; set; }
+            public bool IsSystem { get; set; }
+            public string Timestamp { get; set; } = "";
+            public string Sender { get; set; } = "";
+            public string Message { get; set; } = "";
+            public string ColorKind { get; set; } = "text";
+        }
+
         // -- Single-Window Page Panels -- //
 
+        private readonly Panel topThemeBar = new Panel();
+        private readonly PopButton themeButton = new PopButton();
         private readonly Panel authViewPanel = new Panel();
         private readonly Panel mainMenuPanel = new Panel();
         private readonly Panel hostViewPanel = new Panel();
@@ -146,39 +168,71 @@ namespace Encrypted_chat_gui
         private readonly RoundedPanel renameInlineBar = new RoundedPanel();
         private readonly RoundedTextBox renameInputBox = new RoundedTextBox();
 
+        private readonly List<ChatDisplayEntry> displayedEntries = new List<ChatDisplayEntry>();
         private bool bridgeLoaded = false;
+        private bool userSignedIn = false;
         private CancellationTokenSource? receiveCancellation = null;
 
         public Form1()
         {
             InitializeComponent();
-            ModernTheme.ApplyDarkTitleBar(this);
+            ThemeManager.ApplyTitleBar(this, ThemeManager.Current.IsDarkTitleBar);
 
             Text = "Encrypted P2P Chat";
             AutoScaleMode = AutoScaleMode.None;
             Font = new Font("Segoe UI", 10.0f);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(960, 640);
-            MinimumSize = new Size(760, 540);
-            BackColor = ThemeColors.BgPrimary;
-            ForeColor = ThemeColors.TextPrimary;
+            ClientSize = new Size(960, 680);
+            MinimumSize = new Size(760, 580);
+            BackColor = ThemeManager.Current.BgPrimary;
+            ForeColor = ThemeManager.Current.TextPrimary;
 
+            BuildTopThemeBar();
             BuildAuthView();
             BuildMainMenuView();
             BuildHostView();
             BuildConnectView();
             BuildChatView();
 
+            // Add Fill view panels first, then Top theme bar last so docking reserves 46px cleanly
             Controls.Add(authViewPanel);
             Controls.Add(mainMenuPanel);
             Controls.Add(hostViewPanel);
             Controls.Add(connectViewPanel);
             Controls.Add(chatViewPanel);
+            Controls.Add(topThemeBar);
 
             ShowOnlyView(authViewPanel);
+            ThemeManager.ApplyToForm(this);
 
             Load += OnFormLoad;
             FormClosing += OnMainFormClosing;
+        }
+
+        private void BuildTopThemeBar()
+        {
+            topThemeBar.Dock = DockStyle.Top;
+            topThemeBar.Height = 46;
+            topThemeBar.Tag = "primary";
+            topThemeBar.BackColor = ThemeManager.Current.BgPrimary;
+            topThemeBar.Padding = new Padding(12, 6, 16, 4);
+
+            ContextMenuStrip themeMenu = ThemeManager.BuildThemeMenu(this, selectedPalette =>
+            {
+                ApplySelectedTheme(selectedPalette, true);
+            });
+
+            themeButton.Text = "Theme: " + ThemeManager.Current.Name + " ▾";
+            themeButton.Font = new Font("Segoe UI", 9.0f, FontStyle.Bold);
+            themeButton.Dock = DockStyle.Right;
+            themeButton.Width = 158;
+            themeButton.Role = ButtonRole.Default;
+            themeButton.Click += (sender, e) =>
+            {
+                themeMenu.Show(themeButton, new Point(0, themeButton.Height));
+            };
+
+            topThemeBar.Controls.Add(themeButton);
         }
 
         private void ShowOnlyView(Panel target)
@@ -188,7 +242,6 @@ namespace Encrypted_chat_gui
             hostViewPanel.Visible = (target == hostViewPanel);
             connectViewPanel.Visible = (target == connectViewPanel);
             chatViewPanel.Visible = (target == chatViewPanel);
-            target.BringToFront();
         }
 
         private void OnFormLoad(object? sender, EventArgs e)
@@ -222,8 +275,9 @@ namespace Encrypted_chat_gui
                 return;
             }
 
+            securityBadge.Tag = "success";
             securityBadge.Text = "● Self-Tests PASSED (AES-256 | GCM | CNG | SQLite)";
-            securityBadge.ForeColor = ThemeColors.AccentSuccess;
+            securityBadge.ForeColor = ThemeManager.Current.AccentSuccess;
             RefreshUserList();
         }
 
@@ -246,56 +300,141 @@ namespace Encrypted_chat_gui
         }
 
         // =====================================================================
+        // THEME PERSISTENCE & LIVE CHAT RE-COLORING
+        // =====================================================================
+
+        private void ApplySelectedTheme(ThemePalette palette, bool saveToDb)
+        {
+            ThemeManager.SetTheme(palette, this);
+            themeButton.Text = "Theme: " + palette.Name + " ▾";
+            RerenderChatMessages();
+
+            if (saveToDb && bridgeLoaded && userSignedIn)
+            {
+                Chat_SetSetting(ThemeSettingKey, ThemeManager.Serialize(palette));
+            }
+        }
+
+        private void LoadUserThemeFromDb()
+        {
+            StringBuilder rawTheme = new StringBuilder(NameBufferSize);
+            if (Chat_GetSetting(ThemeSettingKey, rawTheme, rawTheme.Capacity) == BridgeOk)
+            {
+                ApplySelectedTheme(ThemeManager.Deserialize(rawTheme.ToString()), false);
+            }
+            else
+            {
+                ApplySelectedTheme(ThemeManager.CreateDark(), false);
+            }
+        }
+
+        private static Color ResolveColorKind(string kind)
+        {
+            ThemePalette p = ThemeManager.Current;
+
+            if (kind == "sent")
+            {
+                return p.TextSent;
+            }
+            else if (kind == "peer")
+            {
+                return p.TextPeer;
+            }
+            else if (kind == "success")
+            {
+                return p.AccentSuccess;
+            }
+            else if (kind == "warning")
+            {
+                return p.AccentWarning;
+            }
+            else if (kind == "danger")
+            {
+                return p.AccentDangerHover;
+            }
+            else if (kind == "secondary")
+            {
+                return p.TextSecondary;
+            }
+
+            return p.TextPrimary;
+        }
+
+        private void RerenderChatMessages()
+        {
+            ThemePalette p = ThemeManager.Current;
+            chatMessagesBox.Clear();
+
+            for (int i = 0; i < displayedEntries.Count; i++)
+            {
+                ChatDisplayEntry entry = displayedEntries[i];
+                if (entry.IsRawHeading)
+                {
+                    AppendRawColored(chatMessagesBox, entry.Message + "\r\n", p.TextSecondary, true);
+                }
+                else if (entry.IsSystem)
+                {
+                    AppendRawColored(chatMessagesBox, "[" + entry.Timestamp + "]", p.TextSecondary, false);
+                    AppendRawColored(chatMessagesBox, "[" + entry.Sender + "] ", ResolveColorKind(entry.ColorKind), true);
+                    AppendRawColored(chatMessagesBox, entry.Message + "\r\n", p.TextPrimary, false);
+                }
+                else
+                {
+                    AppendRawColored(chatMessagesBox, "[" + entry.Timestamp + "]", p.TextSecondary, false);
+                    AppendRawColored(chatMessagesBox, "[" + entry.Sender + "]: ", ResolveColorKind(entry.ColorKind), true);
+                    AppendRawColored(chatMessagesBox, entry.Message + "\r\n", p.TextPrimary, false);
+                }
+            }
+        }
+
+        // =====================================================================
         // VIEW 1: USER PROFILE (SIGN IN / CREATE NEW USER)
         // =====================================================================
 
         private void BuildAuthView()
         {
             authViewPanel.Dock = DockStyle.Fill;
-            authViewPanel.BackColor = ThemeColors.BgPrimary;
+            authViewPanel.Tag = "primary";
 
             Label title = new Label();
             title.Text = "ENCRYPTED P2P CHAT";
             title.Font = new Font("Segoe UI", 22.0f, FontStyle.Bold);
-            title.ForeColor = ThemeColors.TextPrimary;
             title.TextAlign = ContentAlignment.MiddleCenter;
             title.Dock = DockStyle.Top;
-            title.Height = 68;
+            title.Height = 60;
 
+            securityBadge.Tag = "warning";
             securityBadge.Text = "● Running startup security checks...";
             securityBadge.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            securityBadge.ForeColor = ThemeColors.AccentWarning;
             securityBadge.TextAlign = ContentAlignment.MiddleCenter;
             securityBadge.Dock = DockStyle.Top;
             securityBadge.Height = 28;
 
             RoundedPanel card = new RoundedPanel();
+            card.Role = PanelRole.Surface;
             card.Size = new Size(540, 420);
 
             Label listTitle = new Label();
             listTitle.Text = "Select Existing User Profile";
             listTitle.Font = new Font("Segoe UI", 11.5f, FontStyle.Bold);
-            listTitle.ForeColor = ThemeColors.TextPrimary;
             listTitle.Location = new Point(24, 18);
             listTitle.AutoSize = true;
 
             userListBox.Location = new Point(24, 48);
             userListBox.Size = new Size(492, 130);
-            userListBox.BackColor = ThemeColors.BgInput;
-            userListBox.ForeColor = ThemeColors.TextPrimary;
             userListBox.BorderStyle = BorderStyle.FixedSingle;
             userListBox.Font = new Font("Segoe UI", 11.0f);
             userListBox.DoubleClick += (sender, e) => HandleSignInSelectedUser();
 
             PopButton signInBtn = new PopButton();
+            signInBtn.Role = ButtonRole.Primary;
             signInBtn.Text = "1. Sign In";
             signInBtn.Size = new Size(238, 44);
             signInBtn.Location = new Point(24, 192);
-            signInBtn.BaseColor = ThemeColors.AccentPrimary;
-            signInBtn.HoverColor = ThemeColors.AccentPrimaryHover;
             signInBtn.Click += (sender, e) => HandleSignInSelectedUser();
 
             PopButton toggleNewUserBtn = new PopButton();
+            toggleNewUserBtn.Role = ButtonRole.Default;
             toggleNewUserBtn.Text = "2. Create New User";
             toggleNewUserBtn.Size = new Size(238, 44);
             toggleNewUserBtn.Location = new Point(278, 192);
@@ -309,16 +448,15 @@ namespace Encrypted_chat_gui
                 }
             };
 
-            // Inline "Create New User" panel inside the same window (no popup dialog)
+            newUserInlinePanel.Role = PanelRole.Sidebar;
             newUserInlinePanel.Size = new Size(492, 92);
             newUserInlinePanel.Location = new Point(24, 246);
-            newUserInlinePanel.FillColor = ThemeColors.BgSidebar;
             newUserInlinePanel.Visible = false;
 
             Label newUserLabel = new Label();
+            newUserLabel.Tag = "secondary";
             newUserLabel.Text = "New username (1-32 chars: letters, digits, _, -):";
             newUserLabel.Font = new Font("Segoe UI", 9.0f);
-            newUserLabel.ForeColor = ThemeColors.TextSecondary;
             newUserLabel.Location = new Point(12, 10);
             newUserLabel.AutoSize = true;
 
@@ -326,11 +464,10 @@ namespace Encrypted_chat_gui
             newUsernameBox.Location = new Point(12, 38);
 
             PopButton createConfirmBtn = new PopButton();
+            createConfirmBtn.Role = ButtonRole.Primary;
             createConfirmBtn.Text = "Create";
             createConfirmBtn.Size = new Size(112, 38);
             createConfirmBtn.Location = new Point(366, 38);
-            createConfirmBtn.BaseColor = ThemeColors.AccentPrimary;
-            createConfirmBtn.HoverColor = ThemeColors.AccentPrimaryHover;
             createConfirmBtn.Click += (sender, e) => HandleCreateNewUser();
 
             newUsernameBox.InnerBox.KeyDown += (sender, e) =>
@@ -346,18 +483,17 @@ namespace Encrypted_chat_gui
             newUserInlinePanel.Controls.Add(newUsernameBox);
             newUserInlinePanel.Controls.Add(createConfirmBtn);
 
+            authStatusLabel.Tag = "danger";
             authStatusLabel.Text = "";
             authStatusLabel.Font = new Font("Segoe UI", 9.0f, FontStyle.Bold);
-            authStatusLabel.ForeColor = ThemeColors.AccentDangerHover;
             authStatusLabel.Location = new Point(24, 344);
             authStatusLabel.Size = new Size(492, 22);
 
             PopButton exitBtn = new PopButton();
+            exitBtn.Role = ButtonRole.Danger;
             exitBtn.Text = "3. Exit";
             exitBtn.Size = new Size(492, 42);
             exitBtn.Location = new Point(24, 368);
-            exitBtn.HoverColor = ThemeColors.AccentDanger;
-            exitBtn.HoverBorderColor = ThemeColors.AccentDangerHover;
             exitBtn.Click += (sender, e) => Close();
 
             card.Controls.Add(listTitle);
@@ -368,7 +504,7 @@ namespace Encrypted_chat_gui
             card.Controls.Add(authStatusLabel);
             card.Controls.Add(exitBtn);
 
-            authViewPanel.Resize += (sender, e) => CenterCard(authViewPanel, card, 112);
+            authViewPanel.Resize += (sender, e) => CenterCard(authViewPanel, card, 102);
 
             authViewPanel.Controls.Add(card);
             authViewPanel.Controls.Add(securityBadge);
@@ -461,52 +597,52 @@ namespace Encrypted_chat_gui
         private void BuildMainMenuView()
         {
             mainMenuPanel.Dock = DockStyle.Fill;
-            mainMenuPanel.BackColor = ThemeColors.BgPrimary;
+            mainMenuPanel.Tag = "primary";
 
             Label title = new Label();
             title.Text = "ENCRYPTED P2P CHAT";
             title.Font = new Font("Segoe UI", 22.0f, FontStyle.Bold);
-            title.ForeColor = ThemeColors.TextPrimary;
             title.TextAlign = ContentAlignment.MiddleCenter;
             title.Dock = DockStyle.Top;
-            title.Height = 68;
+            title.Height = 60;
 
+            identityLabel.Tag = "success";
             identityLabel.Text = "● Signed in";
-            identityLabel.Font = new Font("Segoe UI", 10.0f, FontStyle.Bold);
-            identityLabel.ForeColor = ThemeColors.AccentSuccess;
+            identityLabel.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
             identityLabel.TextAlign = ContentAlignment.MiddleCenter;
             identityLabel.Dock = DockStyle.Top;
-            identityLabel.Height = 28;
+            identityLabel.Height = 30;
 
             RoundedPanel menuCard = new RoundedPanel();
+            menuCard.Role = PanelRole.Surface;
             menuCard.Size = new Size(380, 300);
 
             PopButton hostBtn = new PopButton();
+            hostBtn.Role = ButtonRole.Primary;
             hostBtn.Text = "1. Host";
             hostBtn.Size = new Size(320, 48);
             hostBtn.Location = new Point(30, 26);
-            hostBtn.BaseColor = ThemeColors.AccentPrimary;
-            hostBtn.HoverColor = ThemeColors.AccentPrimaryHover;
             hostBtn.Click += (sender, e) => OpenHostView();
 
             PopButton connectBtn = new PopButton();
+            connectBtn.Role = ButtonRole.Default;
             connectBtn.Text = "2. Connect";
             connectBtn.Size = new Size(320, 48);
             connectBtn.Location = new Point(30, 88);
             connectBtn.Click += (sender, e) => OpenConnectView();
 
             PopButton switchUserBtn = new PopButton();
+            switchUserBtn.Role = ButtonRole.Default;
             switchUserBtn.Text = "Switch User";
             switchUserBtn.Size = new Size(320, 46);
             switchUserBtn.Location = new Point(30, 152);
             switchUserBtn.Click += (sender, e) => SwitchToAuthView();
 
             PopButton exitBtn = new PopButton();
+            exitBtn.Role = ButtonRole.Danger;
             exitBtn.Text = "3. Exit";
             exitBtn.Size = new Size(320, 46);
             exitBtn.Location = new Point(30, 214);
-            exitBtn.HoverColor = ThemeColors.AccentDanger;
-            exitBtn.HoverBorderColor = ThemeColors.AccentDangerHover;
             exitBtn.Click += (sender, e) => Close();
 
             menuCard.Controls.Add(hostBtn);
@@ -514,7 +650,7 @@ namespace Encrypted_chat_gui
             menuCard.Controls.Add(switchUserBtn);
             menuCard.Controls.Add(exitBtn);
 
-            mainMenuPanel.Resize += (sender, e) => CenterCard(mainMenuPanel, menuCard, 120);
+            mainMenuPanel.Resize += (sender, e) => CenterCard(mainMenuPanel, menuCard, 110);
 
             mainMenuPanel.Controls.Add(menuCard);
             mainMenuPanel.Controls.Add(identityLabel);
@@ -529,11 +665,18 @@ namespace Encrypted_chat_gui
                 identityLabel.Text = "● Signed in as: " + myName.ToString();
             }
 
+            if (!userSignedIn)
+            {
+                userSignedIn = true;
+                LoadUserThemeFromDb();
+            }
+
             ShowOnlyView(mainMenuPanel);
         }
 
         private void SwitchToAuthView()
         {
+            userSignedIn = false;
             Chat_CloseDatabase();
             RefreshUserList();
             authStatusLabel.Text = "";
@@ -541,29 +684,29 @@ namespace Encrypted_chat_gui
         }
 
         // =====================================================================
-        // VIEW 3: HOST SESSION (INLINE PAGE INSIDE SAME WINDOW)
+        // VIEW 3: HOST SESSION
         // =====================================================================
 
         private void BuildHostView()
         {
             hostViewPanel.Dock = DockStyle.Fill;
-            hostViewPanel.BackColor = ThemeColors.BgPrimary;
+            hostViewPanel.Tag = "primary";
 
             Label title = new Label();
             title.Text = "HOST SESSION";
             title.Font = new Font("Segoe UI", 20.0f, FontStyle.Bold);
-            title.ForeColor = ThemeColors.TextPrimary;
             title.TextAlign = ContentAlignment.MiddleCenter;
             title.Dock = DockStyle.Top;
-            title.Height = 68;
+            title.Height = 60;
 
             RoundedPanel card = new RoundedPanel();
+            card.Role = PanelRole.Surface;
             card.Size = new Size(520, 250);
 
             Label portPrompt = new Label();
+            portPrompt.Tag = "secondary";
             portPrompt.Text = "Enter Port to listen on (1-65535, or 0 for default 8080):";
             portPrompt.Font = new Font("Segoe UI", 10.5f);
-            portPrompt.ForeColor = ThemeColors.TextPrimary;
             portPrompt.Location = new Point(24, 24);
             portPrompt.Size = new Size(472, 46);
 
@@ -571,19 +714,19 @@ namespace Encrypted_chat_gui
             hostPortBox.Size = new Size(160, 40);
             hostPortBox.Location = new Point(24, 78);
 
+            hostStatusLabel.Tag = "warning";
             hostStatusLabel.Text = "";
             hostStatusLabel.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            hostStatusLabel.ForeColor = ThemeColors.AccentWarning;
             hostStatusLabel.Location = new Point(24, 132);
             hostStatusLabel.Size = new Size(472, 26);
 
+            hostStartBtn.Role = ButtonRole.Primary;
             hostStartBtn.Text = "Start Hosting";
             hostStartBtn.Size = new Size(160, 44);
             hostStartBtn.Location = new Point(24, 174);
-            hostStartBtn.BaseColor = ThemeColors.AccentPrimary;
-            hostStartBtn.HoverColor = ThemeColors.AccentPrimaryHover;
 
             PopButton backBtn = new PopButton();
+            backBtn.Role = ButtonRole.Default;
             backBtn.Text = "Back";
             backBtn.Size = new Size(130, 44);
             backBtn.Location = new Point(196, 174);
@@ -613,7 +756,7 @@ namespace Encrypted_chat_gui
             card.Controls.Add(hostStartBtn);
             card.Controls.Add(backBtn);
 
-            hostViewPanel.Resize += (sender, e) => CenterCard(hostViewPanel, card, 110);
+            hostViewPanel.Resize += (sender, e) => CenterCard(hostViewPanel, card, 100);
 
             hostViewPanel.Controls.Add(card);
             hostViewPanel.Controls.Add(title);
@@ -640,7 +783,8 @@ namespace Encrypted_chat_gui
             int port;
             if (!TryGetPort(hostPortBox.Text, out port, out err))
             {
-                hostStatusLabel.ForeColor = ThemeColors.AccentDangerHover;
+                hostStatusLabel.Tag = "danger";
+                hostStatusLabel.ForeColor = ThemeManager.Current.AccentDangerHover;
                 hostStatusLabel.Text = err;
                 return;
             }
@@ -648,7 +792,8 @@ namespace Encrypted_chat_gui
             hostStartBtn.Enabled = false;
             hostPortBox.Enabled = false;
             hostCallRunning = true;
-            hostStatusLabel.ForeColor = ThemeColors.AccentWarning;
+            hostStatusLabel.Tag = "warning";
+            hostStatusLabel.ForeColor = ThemeManager.Current.AccentWarning;
             hostStatusLabel.Text = "Waiting for a peer on port " + port + "...";
 
             int result = await Task.Run(() => Chat_Host(port));
@@ -667,57 +812,58 @@ namespace Encrypted_chat_gui
             {
                 hostStartBtn.Enabled = true;
                 hostPortBox.Enabled = true;
-                hostStatusLabel.ForeColor = ThemeColors.AccentDangerHover;
+                hostStatusLabel.Tag = "danger";
+                hostStatusLabel.ForeColor = ThemeManager.Current.AccentDangerHover;
                 hostStatusLabel.Text = "Host failed or peer verification rejected.";
             }
         }
 
         // =====================================================================
-        // VIEW 4: CONNECT TO PEER (INLINE PAGE — LOOPBACK HIDES IP FIELD)
+        // VIEW 4: CONNECT TO PEER (LOOPBACK HIDES IP ROW)
         // =====================================================================
 
         private void BuildConnectView()
         {
             connectViewPanel.Dock = DockStyle.Fill;
-            connectViewPanel.BackColor = ThemeColors.BgPrimary;
+            connectViewPanel.Tag = "primary";
 
             Label title = new Label();
             title.Text = "CONNECT TO PEER";
             title.Font = new Font("Segoe UI", 20.0f, FontStyle.Bold);
-            title.ForeColor = ThemeColors.TextPrimary;
             title.TextAlign = ContentAlignment.MiddleCenter;
             title.Dock = DockStyle.Top;
-            title.Height = 68;
+            title.Height = 60;
 
             RoundedPanel card = new RoundedPanel();
+            card.Role = PanelRole.Surface;
             card.Size = new Size(520, 355);
 
             Label targetLabel = new Label();
             targetLabel.Text = "Connection Target";
             targetLabel.Font = new Font("Segoe UI", 11.5f, FontStyle.Bold);
-            targetLabel.ForeColor = ThemeColors.TextPrimary;
             targetLabel.Location = new Point(24, 18);
             targetLabel.AutoSize = true;
 
+            loopbackToggleBtn.Role = ButtonRole.Toggle;
             loopbackToggleBtn.Text = "1. Loopback (127.0.0.1)";
             loopbackToggleBtn.Size = new Size(230, 42);
             loopbackToggleBtn.Location = new Point(24, 52);
             loopbackToggleBtn.IsSelected = true;
 
+            manualToggleBtn.Role = ButtonRole.Toggle;
             manualToggleBtn.Text = "2. Enter Peer IP & Port";
             manualToggleBtn.Size = new Size(230, 42);
             manualToggleBtn.Location = new Point(266, 52);
             manualToggleBtn.IsSelected = false;
 
-            // IP Row: hidden automatically when Loopback is selected
+            peerIpRowPanel.Tag = "surface";
             peerIpRowPanel.Location = new Point(24, 108);
             peerIpRowPanel.Size = new Size(472, 46);
-            peerIpRowPanel.BackColor = ThemeColors.BgSurface;
             peerIpRowPanel.Visible = false;
 
             Label ipLabel = new Label();
+            ipLabel.Tag = "secondary";
             ipLabel.Text = "Peer IP Address:";
-            ipLabel.ForeColor = ThemeColors.TextSecondary;
             ipLabel.Location = new Point(0, 10);
             ipLabel.AutoSize = true;
 
@@ -728,8 +874,8 @@ namespace Encrypted_chat_gui
             peerIpRowPanel.Controls.Add(connectIpBox);
 
             Label portLabel = new Label();
+            portLabel.Tag = "secondary";
             portLabel.Text = "Enter Peer Port (1-65535, or 0 for default 8080):";
-            portLabel.ForeColor = ThemeColors.TextSecondary;
             portLabel.Location = new Point(24, 166);
             portLabel.Size = new Size(472, 24);
 
@@ -737,19 +883,19 @@ namespace Encrypted_chat_gui
             connectPortBox.Size = new Size(160, 40);
             connectPortBox.Location = new Point(24, 194);
 
+            connectStatusLabel.Tag = "danger";
             connectStatusLabel.Text = "";
             connectStatusLabel.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-            connectStatusLabel.ForeColor = ThemeColors.AccentDangerHover;
             connectStatusLabel.Location = new Point(24, 248);
             connectStatusLabel.Size = new Size(472, 26);
 
+            connectStartBtn.Role = ButtonRole.Primary;
             connectStartBtn.Text = "Connect";
             connectStartBtn.Size = new Size(150, 44);
             connectStartBtn.Location = new Point(24, 286);
-            connectStartBtn.BaseColor = ThemeColors.AccentPrimary;
-            connectStartBtn.HoverColor = ThemeColors.AccentPrimaryHover;
 
             PopButton backBtn = new PopButton();
+            backBtn.Role = ButtonRole.Default;
             backBtn.Text = "Back";
             backBtn.Size = new Size(130, 44);
             backBtn.Location = new Point(186, 286);
@@ -786,7 +932,7 @@ namespace Encrypted_chat_gui
             card.Controls.Add(connectStartBtn);
             card.Controls.Add(backBtn);
 
-            connectViewPanel.Resize += (sender, e) => CenterCard(connectViewPanel, card, 100);
+            connectViewPanel.Resize += (sender, e) => CenterCard(connectViewPanel, card, 90);
 
             connectViewPanel.Controls.Add(card);
             connectViewPanel.Controls.Add(title);
@@ -833,7 +979,8 @@ namespace Encrypted_chat_gui
             int port;
             if (!TryGetPort(connectPortBox.Text, out port, out err))
             {
-                connectStatusLabel.ForeColor = ThemeColors.AccentDangerHover;
+                connectStatusLabel.Tag = "danger";
+                connectStatusLabel.ForeColor = ThemeManager.Current.AccentDangerHover;
                 connectStatusLabel.Text = err;
                 return;
             }
@@ -844,7 +991,8 @@ namespace Encrypted_chat_gui
                 ipAddress = connectIpBox.Text.Trim();
                 if (!IsValidIPv4(ipAddress))
                 {
-                    connectStatusLabel.ForeColor = ThemeColors.AccentDangerHover;
+                    connectStatusLabel.Tag = "danger";
+                    connectStatusLabel.ForeColor = ThemeManager.Current.AccentDangerHover;
                     connectStatusLabel.Text = "Invalid IPv4 address (example: 192.168.1.10).";
                     return;
                 }
@@ -852,7 +1000,8 @@ namespace Encrypted_chat_gui
 
             connectStartBtn.Enabled = false;
             connectCallRunning = true;
-            connectStatusLabel.ForeColor = ThemeColors.AccentWarning;
+            connectStatusLabel.Tag = "warning";
+            connectStatusLabel.ForeColor = ThemeManager.Current.AccentWarning;
             connectStatusLabel.Text = "Connecting to " + ipAddress + ":" + port + " & verifying identity...";
 
             int result = await Task.Run(() => Chat_Connect(ipAddress, port));
@@ -870,63 +1019,62 @@ namespace Encrypted_chat_gui
             else
             {
                 connectStartBtn.Enabled = true;
-                connectStatusLabel.ForeColor = ThemeColors.AccentDangerHover;
+                connectStatusLabel.Tag = "danger";
+                connectStatusLabel.ForeColor = ThemeManager.Current.AccentDangerHover;
                 connectStatusLabel.Text = "Connection failed or peer identity verification failed.";
             }
         }
 
         // =====================================================================
-        // VIEW 5: LIVE CHAT (WIDE UNCLIPPED SIDEBAR + INLINE RENAME)
+        // VIEW 5: LIVE CHAT
         // =====================================================================
 
         private void BuildChatView()
         {
             chatViewPanel.Dock = DockStyle.Fill;
-            chatViewPanel.BackColor = ThemeColors.BgPrimary;
+            chatViewPanel.Tag = "primary";
 
-            // Left sidebar (wider + FlowLayout so nothing clips or overlaps at any DPI)
             Panel sideBar = new Panel();
-            sideBar.BackColor = ThemeColors.BgSidebar;
+            sideBar.Tag = "sidebar";
             sideBar.Dock = DockStyle.Left;
             sideBar.Width = 268;
-            sideBar.Padding = new Padding(16, 20, 16, 18);
+            sideBar.Padding = new Padding(16, 16, 16, 18);
 
             FlowLayoutPanel topSideFlow = new FlowLayoutPanel();
+            topSideFlow.Tag = "sidebar";
             topSideFlow.Dock = DockStyle.Fill;
             topSideFlow.FlowDirection = FlowDirection.TopDown;
             topSideFlow.WrapContents = false;
-            topSideFlow.BackColor = ThemeColors.BgSidebar;
 
             Label sideBarTitle = new Label();
             sideBarTitle.Text = "ENCRYPTED P2P CHAT";
-            sideBarTitle.ForeColor = ThemeColors.TextPrimary;
             sideBarTitle.Font = new Font("Segoe UI", 15.0f, FontStyle.Bold);
             sideBarTitle.AutoSize = true;
             sideBarTitle.MaximumSize = new Size(236, 0);
             sideBarTitle.Margin = new Padding(0, 0, 0, 22);
 
             Label youCaption = new Label();
+            youCaption.Tag = "secondary";
             youCaption.Text = "SIGNED IN AS";
-            youCaption.ForeColor = ThemeColors.TextSecondary;
             youCaption.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
             youCaption.AutoSize = true;
             youCaption.Margin = new Padding(0, 0, 0, 4);
 
             chatMyBadge.Text = "-";
-            chatMyBadge.ForeColor = ThemeColors.TextPrimary;
             chatMyBadge.Font = new Font("Segoe UI", 12.0f, FontStyle.Bold);
             chatMyBadge.AutoSize = true;
             chatMyBadge.MaximumSize = new Size(236, 0);
             chatMyBadge.Margin = new Padding(0, 0, 0, 18);
 
+            chatStatusLabel.Tag = "success";
             chatStatusLabel.Text = "● Connected (AES-GCM)";
-            chatStatusLabel.ForeColor = ThemeColors.AccentSuccess;
             chatStatusLabel.Font = new Font("Segoe UI", 10.0f, FontStyle.Bold);
             chatStatusLabel.AutoSize = true;
             chatStatusLabel.MaximumSize = new Size(236, 0);
             chatStatusLabel.Margin = new Padding(0, 0, 0, 28);
 
             PopButton renameBtn = new PopButton();
+            renameBtn.Role = ButtonRole.Default;
             renameBtn.Text = "Rename Peer (/name)";
             renameBtn.Size = new Size(236, 46);
             renameBtn.Margin = new Padding(0, 0, 0, 14);
@@ -941,6 +1089,7 @@ namespace Encrypted_chat_gui
             };
 
             PopButton helpBtn = new PopButton();
+            helpBtn.Role = ButtonRole.Default;
             helpBtn.Text = "Commands (/help)";
             helpBtn.Size = new Size(236, 46);
             helpBtn.Margin = new Padding(0, 0, 0, 14);
@@ -953,71 +1102,66 @@ namespace Encrypted_chat_gui
             topSideFlow.Controls.Add(renameBtn);
             topSideFlow.Controls.Add(helpBtn);
 
-            // Bottom sidebar actions anchored neatly at the bottom
             Panel bottomSidePanel = new Panel();
+            bottomSidePanel.Tag = "sidebar";
             bottomSidePanel.Dock = DockStyle.Bottom;
             bottomSidePanel.Height = 114;
-            bottomSidePanel.BackColor = ThemeColors.BgSidebar;
 
             PopButton menuBtn = new PopButton();
+            menuBtn.Role = ButtonRole.Default;
             menuBtn.Text = "Main Menu (/menu)";
             menuBtn.Size = new Size(236, 46);
             menuBtn.Location = new Point(0, 6);
             menuBtn.Click += (sender, e) => LeaveChatToMenu();
 
             PopButton exitBtn = new PopButton();
+            exitBtn.Role = ButtonRole.Danger;
             exitBtn.Text = "Exit App (/exit)";
             exitBtn.Size = new Size(236, 46);
             exitBtn.Location = new Point(0, 62);
-            exitBtn.HoverColor = ThemeColors.AccentDanger;
-            exitBtn.HoverBorderColor = ThemeColors.AccentDangerHover;
             exitBtn.Click += (sender, e) => Close();
 
             bottomSidePanel.Controls.Add(menuBtn);
             bottomSidePanel.Controls.Add(exitBtn);
 
-            // Add Fill panel first, then Bottom panel so docking reserves space cleanly
             sideBar.Controls.Add(topSideFlow);
             sideBar.Controls.Add(bottomSidePanel);
 
-            // Right main chat area
             Panel mainArea = new Panel();
+            mainArea.Tag = "primary";
             mainArea.Dock = DockStyle.Fill;
-            mainArea.BackColor = ThemeColors.BgPrimary;
-            mainArea.Padding = new Padding(18);
+            mainArea.Padding = new Padding(18, 10, 18, 18);
 
             RoundedPanel headerCard = new RoundedPanel();
+            headerCard.Role = PanelRole.Surface;
             headerCard.Dock = DockStyle.Top;
             headerCard.Height = 60;
-            headerCard.FillColor = ThemeColors.BgSurface;
 
             chatPeerTitle.Text = "Friend";
             chatPeerTitle.Font = new Font("Segoe UI", 14.5f, FontStyle.Bold);
-            chatPeerTitle.ForeColor = ThemeColors.TextPrimary;
             chatPeerTitle.Location = new Point(18, 15);
             chatPeerTitle.AutoSize = true;
 
             headerCard.Controls.Add(chatPeerTitle);
 
-            // Inline rename bar (appears smoothly below header when Rename Peer is clicked)
+            renameInlineBar.Role = PanelRole.Sidebar;
             renameInlineBar.Dock = DockStyle.Top;
             renameInlineBar.Height = 56;
-            renameInlineBar.FillColor = ThemeColors.BgSidebar;
             renameInlineBar.Padding = new Padding(12, 9, 12, 9);
             renameInlineBar.Visible = false;
 
             PopButton renameCancelBtn = new PopButton();
+            renameCancelBtn.Role = ButtonRole.Default;
             renameCancelBtn.Text = "Cancel";
             renameCancelBtn.Dock = DockStyle.Right;
             renameCancelBtn.Width = 90;
             renameCancelBtn.Click += (sender, e) => renameInlineBar.Visible = false;
 
             PopButton renameSaveBtn = new PopButton();
+            renameSaveBtn.Role = ButtonRole.Primary;
             renameSaveBtn.Text = "Save Name";
             renameSaveBtn.Dock = DockStyle.Right;
             renameSaveBtn.Width = 115;
-            renameSaveBtn.BaseColor = ThemeColors.AccentPrimary;
-            renameSaveBtn.HoverColor = ThemeColors.AccentPrimaryHover;
             renameSaveBtn.Click += (sender, e) =>
             {
                 ApplyPeerRename(renameInputBox.Text);
@@ -1039,20 +1183,20 @@ namespace Encrypted_chat_gui
             renameInlineBar.Controls.Add(renameSaveBtn);
             renameInlineBar.Controls.Add(renameCancelBtn);
 
-            // Bottom message input bar
             Panel bottomBar = new Panel();
+            bottomBar.Tag = "primary";
             bottomBar.Dock = DockStyle.Bottom;
             bottomBar.Height = 56;
             bottomBar.Padding = new Padding(0, 10, 0, 0);
 
+            chatSendBtn.Role = ButtonRole.Primary;
             chatSendBtn.Text = "Send";
             chatSendBtn.Dock = DockStyle.Right;
             chatSendBtn.Width = 110;
-            chatSendBtn.BaseColor = ThemeColors.AccentPrimary;
-            chatSendBtn.HoverColor = ThemeColors.AccentPrimaryHover;
             chatSendBtn.Click += (sender, e) => SendCurrentChatInput();
 
             Panel inputSpacer = new Panel();
+            inputSpacer.Tag = "primary";
             inputSpacer.Dock = DockStyle.Right;
             inputSpacer.Width = 10;
 
@@ -1070,21 +1214,19 @@ namespace Encrypted_chat_gui
             bottomBar.Controls.Add(inputSpacer);
             bottomBar.Controls.Add(chatSendBtn);
 
-            // Message log box
             RoundedPanel chatCard = new RoundedPanel();
+            chatCard.Role = PanelRole.Surface;
             chatCard.Dock = DockStyle.Fill;
             chatCard.Padding = new Padding(14);
-            chatCard.FillColor = ThemeColors.BgSurface;
 
             Panel topSpacer = new Panel();
+            topSpacer.Tag = "primary";
             topSpacer.Dock = DockStyle.Top;
             topSpacer.Height = 10;
 
             chatMessagesBox.Dock = DockStyle.Fill;
             chatMessagesBox.ReadOnly = true;
             chatMessagesBox.BorderStyle = BorderStyle.None;
-            chatMessagesBox.BackColor = ThemeColors.BgSurface;
-            chatMessagesBox.ForeColor = ThemeColors.TextPrimary;
             chatMessagesBox.Font = new Font("Consolas", 10.5f);
 
             chatCard.Controls.Add(chatMessagesBox);
@@ -1108,21 +1250,23 @@ namespace Encrypted_chat_gui
             chatMyBadge.Text = myIdentity.ToString();
 
             chatPeerTitle.Text = GetCurrentPeerName();
+            chatStatusLabel.Tag = "success";
             chatStatusLabel.Text = "● Connected (AES-GCM)";
-            chatStatusLabel.ForeColor = ThemeColors.AccentSuccess;
+            chatStatusLabel.ForeColor = ThemeManager.Current.AccentSuccess;
             chatSendBtn.Enabled = true;
             chatInputBox.Enabled = true;
             chatInputBox.InnerBox.Clear();
             renameInlineBar.Visible = false;
 
+            displayedEntries.Clear();
             chatMessagesBox.Clear();
+
             AppendSystemLine(
-                chatMessagesBox,
                 "INFO",
                 "Secure link established with " + chatPeerTitle.Text + "! (type /help or use sidebar)",
-                ThemeColors.AccentSuccess);
+                "success");
 
-            LoadChatHistoryIntoBox(chatMessagesBox, chatPeerTitle.Text);
+            LoadChatHistoryIntoBox(chatPeerTitle.Text);
 
             ShowOnlyView(chatViewPanel);
             chatInputBox.InnerBox.Focus();
@@ -1170,11 +1314,12 @@ namespace Encrypted_chat_gui
                                 {
                                     if (!IsDisposed && chatViewPanel.Visible && !token.IsCancellationRequested)
                                     {
+                                        chatStatusLabel.Tag = "danger";
                                         chatStatusLabel.Text = "● Disconnected";
-                                        chatStatusLabel.ForeColor = ThemeColors.AccentDangerHover;
+                                        chatStatusLabel.ForeColor = ThemeManager.Current.AccentDangerHover;
                                         chatSendBtn.Enabled = false;
                                         chatInputBox.Enabled = false;
-                                        AppendSystemLine(chatMessagesBox, "WARN", "Connection lost.", ThemeColors.AccentWarning);
+                                        AppendSystemLine("WARN", "Connection lost.", "warning");
                                     }
                                 }));
                             }
@@ -1196,12 +1341,7 @@ namespace Encrypted_chat_gui
                                 if (!chatMessagesBox.IsDisposed && chatViewPanel.Visible)
                                 {
                                     chatPeerTitle.Text = livePeer;
-                                    AppendChatLine(
-                                        chatMessagesBox,
-                                        tsBuffer.ToString(),
-                                        livePeer,
-                                        msgBuffer.ToString(),
-                                        ThemeColors.TextPeer);
+                                    AppendChatLine(tsBuffer.ToString(), livePeer, msgBuffer.ToString(), "peer");
                                 }
                             }));
                         }
@@ -1229,28 +1369,27 @@ namespace Encrypted_chat_gui
             string trimmed = newName.Trim();
             if (string.IsNullOrEmpty(trimmed))
             {
-                AppendSystemLine(chatMessagesBox, "WARN", "Usage: /name <nickname>", ThemeColors.AccentWarning);
+                AppendSystemLine("WARN", "Usage: /name <nickname>", "warning");
                 return;
             }
 
             if (Chat_SetPeerName(trimmed) == BridgeOk)
             {
                 chatPeerTitle.Text = GetCurrentPeerName();
-                AppendSystemLine(chatMessagesBox, "INFO", "Peer saved as: " + trimmed, ThemeColors.AccentSuccess);
+                AppendSystemLine("INFO", "Peer saved as: " + trimmed, "success");
             }
             else
             {
-                AppendSystemLine(chatMessagesBox, "ERROR", "Could not save peer name.", ThemeColors.AccentDangerHover);
+                AppendSystemLine("ERROR", "Could not save peer name.", "danger");
             }
         }
 
         private void ShowChatHelp()
         {
             AppendSystemLine(
-                chatMessagesBox,
                 "INFO",
                 "Commands: /name <nickname> | /menu | /exit | /help",
-                ThemeColors.TextSecondary);
+                "secondary");
         }
 
         private void SendCurrentChatInput()
@@ -1287,11 +1426,7 @@ namespace Encrypted_chat_gui
                 }
                 else
                 {
-                    AppendSystemLine(
-                        chatMessagesBox,
-                        "WARN",
-                        "Unknown command. Type /help for available commands.",
-                        ThemeColors.AccentWarning);
+                    AppendSystemLine("WARN", "Unknown command. Type /help for available commands.", "warning");
                     return;
                 }
             }
@@ -1299,13 +1434,13 @@ namespace Encrypted_chat_gui
             StringBuilder tsBuffer = new StringBuilder(TimestampBufferSize);
             if (Chat_SendMessage(text, tsBuffer, tsBuffer.Capacity) == BridgeOk)
             {
-                AppendChatLine(chatMessagesBox, tsBuffer.ToString(), "SENT  ", text, ThemeColors.TextSent);
+                AppendChatLine(tsBuffer.ToString(), "SENT  ", text, "sent");
                 chatInputBox.InnerBox.Clear();
                 chatInputBox.InnerBox.Focus();
             }
             else
             {
-                AppendSystemLine(chatMessagesBox, "ERROR", "Send failed.", ThemeColors.AccentDangerHover);
+                AppendSystemLine("ERROR", "Send failed.", "danger");
             }
         }
 
@@ -1330,7 +1465,7 @@ namespace Encrypted_chat_gui
             return "Friend";
         }
 
-        private static void LoadChatHistoryIntoBox(RichTextBox box, string peerName)
+        private void LoadChatHistoryIntoBox(string peerName)
         {
             int count = Chat_LoadRecentHistoryCount();
             if (count <= 0)
@@ -1338,7 +1473,7 @@ namespace Encrypted_chat_gui
                 return;
             }
 
-            AppendRawColored(box, "--- Previous Chat History ---\r\n", ThemeColors.TextSecondary, true);
+            AppendHeadingLine("--- Previous Chat History ---");
 
             for (int i = 0; i < count; i++)
             {
@@ -1350,27 +1485,60 @@ namespace Encrypted_chat_gui
                 {
                     bool isSent = (direction == MsgDirectionSent);
                     string senderLabel = isSent ? "SENT  " : peerName;
-                    Color senderColor = isSent ? ThemeColors.TextSent : ThemeColors.TextPeer;
-                    AppendChatLine(box, ts.ToString(), senderLabel, content.ToString(), senderColor);
+                    string colorKind = isSent ? "sent" : "peer";
+                    AppendChatLine(ts.ToString(), senderLabel, content.ToString(), colorKind);
                 }
             }
 
-            AppendRawColored(box, "--- Live Chat ---\r\n", ThemeColors.TextSecondary, true);
+            AppendHeadingLine("--- Live Chat ---");
         }
 
-        private static void AppendChatLine(RichTextBox box, string timestamp, string sender, string message, Color senderColor)
+        private void AppendHeadingLine(string heading)
         {
-            AppendRawColored(box, "[" + timestamp + "]", ThemeColors.TextSecondary, false);
-            AppendRawColored(box, "[" + sender + "]: ", senderColor, true);
-            AppendRawColored(box, message + "\r\n", ThemeColors.TextPrimary, false);
+            displayedEntries.Add(new ChatDisplayEntry
+            {
+                IsRawHeading = true,
+                Message = heading
+            });
+
+            AppendRawColored(chatMessagesBox, heading + "\r\n", ThemeManager.Current.TextSecondary, true);
         }
 
-        private static void AppendSystemLine(RichTextBox box, string tag, string message, Color tagColor)
+        private void AppendChatLine(string timestamp, string sender, string message, string colorKind)
+        {
+            displayedEntries.Add(new ChatDisplayEntry
+            {
+                IsRawHeading = false,
+                IsSystem = false,
+                Timestamp = timestamp,
+                Sender = sender,
+                Message = message,
+                ColorKind = colorKind
+            });
+
+            ThemePalette p = ThemeManager.Current;
+            AppendRawColored(chatMessagesBox, "[" + timestamp + "]", p.TextSecondary, false);
+            AppendRawColored(chatMessagesBox, "[" + sender + "]: ", ResolveColorKind(colorKind), true);
+            AppendRawColored(chatMessagesBox, message + "\r\n", p.TextPrimary, false);
+        }
+
+        private void AppendSystemLine(string tag, string message, string colorKind)
         {
             string ts = DateTime.Now.ToString("yy-MM-dd HH:mm:ss");
-            AppendRawColored(box, "[" + ts + "]", ThemeColors.TextSecondary, false);
-            AppendRawColored(box, "[" + tag + "] ", tagColor, true);
-            AppendRawColored(box, message + "\r\n", ThemeColors.TextPrimary, false);
+            displayedEntries.Add(new ChatDisplayEntry
+            {
+                IsRawHeading = false,
+                IsSystem = true,
+                Timestamp = ts,
+                Sender = tag,
+                Message = message,
+                ColorKind = colorKind
+            });
+
+            ThemePalette p = ThemeManager.Current;
+            AppendRawColored(chatMessagesBox, "[" + ts + "]", p.TextSecondary, false);
+            AppendRawColored(chatMessagesBox, "[" + tag + "] ", ResolveColorKind(colorKind), true);
+            AppendRawColored(chatMessagesBox, message + "\r\n", p.TextPrimary, false);
         }
 
         private static void AppendRawColored(RichTextBox box, string text, Color color, bool bold)
